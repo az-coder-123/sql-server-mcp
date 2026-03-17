@@ -1,0 +1,45 @@
+{
+  "name": "sql-server-mcp",
+  "version": "1.0.0",
+  "description": "MCP Server for MS SQL Server — enables AI assistants to explore schemas and execute read-only queries",
+  "main": "dist/index.js",
+  "bin": {
+    "sql-server-mcp": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/az-coder-123/sql-server-mcp.git"
+  },
+  "keywords": ["mcp", "sql-server", "mssql", "ai", "copilot", "claude", "cursor", "cline"],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/az-coder-123/sql-server-mcp/issues"
+  },
+  "homepage": "https://github.com/az-coder-123/sql-server-mcp#readme",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "mssql": "^12.2.0",
+    "node-cache": "^5.1.2",
+    "node-sql-parser": "^5.4.0",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/mssql": "^9.1.9",
+    "@types/node": "^25.5.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.0"
+  }
+}
