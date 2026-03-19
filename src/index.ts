@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import dotenv from 'dotenv';
 import express from 'express';
 import { z } from 'zod';
@@ -46,58 +46,72 @@ const server = new McpServer({
 
 // --- Register Tools ---
 
-server.tool(
+server.registerTool(
     'list_databases',
-    'List all user-accessible databases on the SQL Server instance',
-    {},
+    { description: 'List all user-accessible databases on the SQL Server instance' },
     async () => formatResult(await listDatabases()),
 );
 
-server.tool(
+server.registerTool(
     'list_tables',
-    'List all tables and views in a database schema',
-    { schema: z.string().optional().describe('Schema name (default: dbo)') },
+    {
+        description: 'List all tables and views in a database schema',
+        inputSchema: z.object({
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
+    },
     async ({ schema }) => formatResult(await listTables(schema)),
 );
 
-server.tool(
+server.registerTool(
     'describe_table',
-    'Get column details (name, type, PK, description) for a table',
     {
-        tableName: z.string().describe('Name of the table to describe'),
-        schema: z.string().optional().describe('Schema name (default: dbo)'),
+        description: 'Get column details (name, type, PK, description) for a table',
+        inputSchema: z.object({
+            tableName: z.string().describe('Name of the table to describe'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
     },
     async ({ tableName, schema }) => formatResult(await describeTable(tableName, schema)),
 );
 
-server.tool(
+server.registerTool(
     'get_table_relationships',
-    'Get foreign key relationships for a table (helps with JOINs)',
     {
-        tableName: z.string().describe('Name of the table'),
-        schema: z.string().optional().describe('Schema name (default: dbo)'),
+        description: 'Get foreign key relationships for a table (helps with JOINs)',
+        inputSchema: z.object({
+            tableName: z.string().describe('Name of the table'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
     },
     async ({ tableName, schema }) => formatResult(await getTableRelationships(tableName, schema)),
 );
 
-server.tool(
+server.registerTool(
     'search_tables',
-    'Search for tables/columns/descriptions matching a keyword',
-    { keyword: z.string().describe('Search keyword to match table names, column names, or descriptions') },
+    {
+        description: 'Search for tables/columns/descriptions matching a keyword',
+        inputSchema: z.object({
+            keyword: z.string().describe('Search keyword to match table names, column names, or descriptions'),
+        }),
+    },
     async ({ keyword }) => formatResult(await searchTables(keyword)),
 );
 
-server.tool(
+server.registerTool(
     'execute_read_query',
-    'Execute a read-only SQL SELECT query (automatically validated and row-limited)',
-    { sqlQuery: z.string().describe('T-SQL SELECT query to execute') },
+    {
+        description: 'Execute a read-only SQL SELECT query (automatically validated and row-limited)',
+        inputSchema: z.object({
+            sqlQuery: z.string().describe('T-SQL SELECT query to execute'),
+        }),
+    },
     async ({ sqlQuery }) => formatResult(await executeReadQuery(sqlQuery)),
 );
 
-server.tool(
+server.registerTool(
     'clear_cache',
-    'Clear the schema metadata cache to force fresh data from the database',
-    {},
+    { description: 'Clear the schema metadata cache to force fresh data from the database' },
     async () => {
         invalidateCache();
         return { content: [{ type: 'text' as const, text: 'Cache cleared successfully.' }] };
@@ -112,29 +126,22 @@ async function main() {
     if (transport === 'http') {
         const app = express();
         const port = parseInt(process.env.MCP_HTTP_PORT || '3000', 10);
-        const transports: Record<string, SSEServerTransport> = {};
-
-        app.get('/sse', async (req, res) => {
-            const sseTransport = new SSEServerTransport('/messages', res);
-            transports[sseTransport.sessionId] = sseTransport;
-            res.on('close', () => {
-                delete transports[sseTransport.sessionId];
-            });
-            await server.connect(sseTransport);
+        const httpTransport = new StreamableHTTPServerTransport({
+            sessionIdGenerator: () => crypto.randomUUID(),
         });
 
-        app.post('/messages', async (req, res) => {
-            const sessionId = req.query.sessionId as string;
-            const sseTransport = transports[sessionId];
-            if (sseTransport) {
-                await sseTransport.handlePostMessage(req, res);
-            } else {
-                res.status(400).send('Invalid session');
-            }
+        // Express body parser
+        app.use(express.json());
+
+        // Handle all MCP requests
+        app.use('/mcp', async (req, res) => {
+            await httpTransport.handleRequest(req, res);
         });
+
+        await server.connect(httpTransport);
 
         app.listen(port, () => {
-            console.error(`MCP Server running on http://localhost:${port}/sse`);
+            console.error(`MCP Server running on http://localhost:${port}/mcp`);
         });
     } else {
         // Default: stdio transport
