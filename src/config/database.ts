@@ -4,9 +4,9 @@ import sql from 'mssql';
 dotenv.config();
 
 const dbConfig: sql.config = {
-    server: process.env.DB_SERVER || 'localhost',
+    server: process.env.DB_HOST || 'localhost',
     port: parseInt(process.env.DB_PORT || '1433', 10),
-    database: process.env.DB_DATABASE || 'master',
+    database: process.env.DB_NAME || 'master',
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
     options: {

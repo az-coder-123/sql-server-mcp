@@ -62,9 +62,9 @@ cp .env.example .env
 Edit `.env`:
 
 ```dotenv
-DB_SERVER=localhost
+DB_HOST=localhost
 DB_PORT=1433
-DB_DATABASE=MyDatabase
+DB_NAME=MyDatabase
 DB_USER=readonly_user
 DB_PASSWORD=your_password
 DB_ENCRYPT=true
@@ -182,9 +182,9 @@ All settings are configured via environment variables (or `.env` file):
 
 | Variable | Default | Description |
 |---|---|---|
-| `DB_SERVER` | `localhost` | SQL Server hostname or IP |
+| `DB_HOST` | `localhost` | SQL Server hostname or IP |
 | `DB_PORT` | `1433` | SQL Server port |
-| `DB_DATABASE` | `master` | Default database |
+| `DB_NAME` | `master` | Default database |
 | `DB_USER` | — | SQL Server login username |
 | `DB_PASSWORD` | — | SQL Server login password |
 | `DB_ENCRYPT` | `true` | Enable TLS encryption |

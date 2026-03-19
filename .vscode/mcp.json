@@ -1,0 +1,21 @@
+{
+    "servers": {
+        "sql-server-mcp": {
+            "type": "stdio",
+            "command": "node",
+            "args": [
+                "${workspaceFolder}/dist/index.js"
+            ],
+            "env": {
+                "DB_HOST": "localhost",
+                "DB_PORT": "1433",
+                "DB_NAME": "NetCoreCleanArchitectureDb",
+                "DB_USER": "sa",
+                "DB_PASSWORD": "@Aa123456",
+                "DB_ENCRYPT": "false",
+                "DB_TRUST_SERVER_CERT": "true",
+                "DB_CONTAINER_NAME": "sqlserver"
+            }
+        }
+    }
+}
