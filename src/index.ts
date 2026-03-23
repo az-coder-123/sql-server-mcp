@@ -11,9 +11,11 @@ import { invalidateCache } from './cache/schemaCache';
 import { closePool } from './config/database';
 import { getColumnDistribution } from './tools/columnTools';
 import { listConstraints } from './tools/constraintTools';
+import { getTableDependencies } from './tools/dependencyTools';
 import { exportTableData } from './tools/exportTools';
 import { getProcedureDefinition } from './tools/procedureDefinitionTools';
 import { executeReadQuery } from './tools/queryTools';
+import { listSchemas } from './tools/schemaManagementTools';
 import {
     describeTable,
     getTableRelationships,
@@ -26,6 +28,7 @@ import { listStoredProcedures } from './tools/storedProcedureTools';
 import { analyzeTable } from './tools/tableAnalysisTools';
 import { getTableIndexes } from './tools/tableIndexTools';
 import { getTableStatistics } from './tools/tableStatisticsTools';
+import { getColumnUsage } from './tools/usageTools';
 import { getUserPermissions, listUsers } from './tools/userTools';
 import { getViewDefinition } from './tools/viewTools';
 import { ToolResult } from './types';
@@ -64,6 +67,12 @@ server.registerTool(
     'list_databases',
     { description: 'List all user-accessible databases on the SQL Server instance' },
     async () => formatResult(await listDatabases())
+);
+
+server.registerTool(
+    'list_schemas',
+    { description: 'List all schemas in the database with table and view counts' },
+    async () => formatResult(await listSchemas())
 );
 
 server.registerTool(
@@ -281,6 +290,33 @@ server.registerTool(
     },
     async ({ tableName, columnName, schema, topN, includeHistogram }) =>
         formatResult(await getColumnDistribution(tableName, columnName, schema, topN, includeHistogram))
+);
+
+server.registerTool(
+    'get_table_dependencies',
+    {
+        description: 'Get full dependency map for a table (what it depends on and what depends on it)',
+        inputSchema: z.object({
+            tableName: z.string().describe('Name of the table'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
+    },
+    async ({ tableName, schema }) =>
+        formatResult(await getTableDependencies(tableName, schema))
+);
+
+server.registerTool(
+    'get_column_usage',
+    {
+        description: 'Get detailed usage information for a specific column (views, procedures, foreign keys, indexes)',
+        inputSchema: z.object({
+            tableName: z.string().describe('Name of the table'),
+            columnName: z.string().describe('Name of the column'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
+    },
+    async ({ tableName, columnName, schema }) =>
+        formatResult(await getColumnUsage(tableName, columnName, schema))
 );
 
 server.registerTool(

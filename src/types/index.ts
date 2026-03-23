@@ -233,3 +233,39 @@ export interface PatternMatch {
     count: number;
     percentage: number;
 }
+
+// Schema Info
+export interface SchemaInfo {
+    name: string;
+    owner: string;
+    tableCount: number;
+    viewCount: number;
+    hasUserObjects: boolean;
+}
+
+// Table Dependencies
+export interface TableDependency {
+    schema: string;
+    tableName: string;
+    dependsOn: DependencyReference[];
+    dependedBy: DependencyReference[];
+    referencedByViews: string[];
+    referencedByProcedures: string[];
+}
+
+export interface DependencyReference {
+    schema: string;
+    name: string;
+    type: string;
+}
+
+// Column Usage
+export interface ColumnUsage {
+    schema: string;
+    tableName: string;
+    columnName: string;
+    referencedInViews: string[];
+    referencedInProcedures: string[];
+    foreignKeyRelationships: string[];
+    inIndexes: boolean;
+}

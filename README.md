@@ -15,7 +15,7 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 
 ## Features
 
-- **19 built-in tools** for comprehensive database analysis and management
+- **22 built-in tools** for comprehensive database analysis and management
 - **Read-only by design** — uses `db_datareader` role, blocks all destructive SQL
 - **SQL injection protection** — AST-based query validation + keyword blocklist
 - **Automatic row limits** — prevents memory overflow with smart `TOP N` injection
@@ -28,16 +28,23 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 - **Complete schema understanding** — views, constraints, stored procedures, and server info
 - **Security auditing** — user management and permission analysis
 - **Enhanced profiling** — detailed column distribution with pattern recognition
+- **Dependency mapping** — full dependency analysis for tables and columns
+- **Schema management** — comprehensive schema organization and analysis
 
 ---
 
 ## Available Tools
 
-### Schema Exploration
+### Database & Schema
 | Tool | Description |
 |---|---|
 | `list_databases` | List all user-accessible databases on the SQL Server instance |
+| `list_schemas` | List all schemas in database with table and view counts |
 | `list_tables` | List tables and views in a specific schema |
+
+### Schema Exploration
+| Tool | Description |
+|---|---|
 | `describe_table` | Get column details: name, type, nullable, PK, description |
 | `get_table_relationships` | Get foreign key mappings for a table (guides JOINs) |
 | `search_tables` | Search tables/columns/descriptions by keyword |
@@ -53,6 +60,12 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 | `get_column_distribution` | Get detailed distribution statistics for a specific column with pattern recognition |
 | `list_stored_procedures` | List all stored procedures and functions with parameters |
 | `get_procedure_definition` | Get full SQL definition of a stored procedure or function |
+
+### Dependencies & Usage
+| Tool | Description |
+|---|---|
+| `get_table_dependencies` | Get full dependency map for a table (what it depends on and what depends on it) |
+| `get_column_usage` | Get detailed usage information for a specific column (views, procedures, foreign keys, indexes) |
 
 ### Server & System
 | Tool | Description |
@@ -255,10 +268,12 @@ sql-server-mcp/
 │   ├── config/database.ts                   # Connection pool, env vars
 │   ├── tools/
 │   │   ├── schemaTools.ts                 # list_databases, list_tables, describe_table, relationships, search
+│   │   ├── schemaManagementTools.ts        # list_schemas
 │   │   ├── queryTools.ts                  # execute_read_query
 │   │   ├── tableStatisticsTools.ts          # get_table_statistics
 │   │   ├── tableIndexTools.ts             # get_table_indexes
 │   │   ├── tableAnalysisTools.ts          # analyze_table
+│   │   ├── columnTools.ts                # get_column_distribution
 │   │   ├── storedProcedureTools.ts          # list_stored_procedures
 │   │   ├── exportTools.ts                 # export_table_data
 │   │   ├── viewTools.ts                   # get_view_definition
@@ -266,7 +281,8 @@ sql-server-mcp/
 │   │   ├── serverInfoTools.ts             # get_server_info
 │   │   ├── procedureDefinitionTools.ts     # get_procedure_definition
 │   │   ├── userTools.ts                   # list_users, get_user_permissions
-│   │   └── columnTools.ts                # get_column_distribution
+│   │   ├── dependencyTools.ts            # get_table_dependencies
+│   │   └── usageTools.ts                 # get_column_usage
 │   ├── types/index.ts                     # Shared TypeScript interfaces
 │   ├── utils/
 │   │   ├── sqlValidator.ts                # AST + regex query validation, TOP injection
