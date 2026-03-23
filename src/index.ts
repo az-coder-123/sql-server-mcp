@@ -14,6 +14,8 @@ import { listConstraints } from './tools/constraintTools';
 import { validateDataIntegrity } from './tools/dataIntegrityTools';
 import { getDataProfile } from './tools/dataProfileTools';
 import { getTableDependencies } from './tools/dependencyTools';
+import { createEntityRelationshipDiagram } from './tools/diagramTools';
+import { generateSchemaDocumentation } from './tools/documentationTools';
 import { exportTableData } from './tools/exportTools';
 import { getProcedureDefinition } from './tools/procedureDefinitionTools';
 import { executeReadQuery } from './tools/queryTools';
@@ -73,7 +75,7 @@ server.registerTool(
 
 server.registerTool(
     'list_schemas',
-    { description: 'List all schemas in the database with table and view counts' },
+    { description: 'List all schemas in database with table and view counts' },
     async () => formatResult(await listSchemas())
 );
 
@@ -349,6 +351,33 @@ server.registerTool(
     },
     async ({ tableName, schema, sampleSize }) =>
         formatResult(await getDataProfile(tableName, schema, sampleSize))
+);
+
+server.registerTool(
+    'generate_schema_documentation',
+    {
+        description: 'Generate comprehensive schema documentation with tables, views, columns, and relationships',
+        inputSchema: z.object({
+            schema: z.string().optional().describe('Schema name to document (default: all schemas)'),
+            includeViews: z.boolean().optional().describe('Include views in documentation (default: true)'),
+        }),
+    },
+    async ({ schema, includeViews }) =>
+        formatResult(await generateSchemaDocumentation(schema, includeViews))
+);
+
+server.registerTool(
+    'create_entity_relationship_diagram',
+    {
+        description: 'Create entity relationship diagram in Mermaid, PlantUML, or DOT format',
+        inputSchema: z.object({
+            schema: z.string().describe('Schema name to diagram'),
+            format: z.enum(['mermaid', 'plantuml', 'dot']).optional().describe('Diagram format (default: mermaid)'),
+            includeViews: z.boolean().optional().describe('Include views in diagram (default: false)'),
+        }),
+    },
+    async ({ schema, format, includeViews }) =>
+        formatResult(await createEntityRelationshipDiagram(schema, format, includeViews))
 );
 
 server.registerTool(

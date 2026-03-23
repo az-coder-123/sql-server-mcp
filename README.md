@@ -15,7 +15,7 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 
 ## Features
 
-- **24 built-in tools** for comprehensive database analysis and management
+- **26 built-in tools** for comprehensive database analysis and management
 - **Read-only by design** — uses `db_datareader` role, blocks all destructive SQL
 - **SQL injection protection** — AST-based query validation + keyword blocklist
 - **Automatic row limits** — prevents memory overflow with smart `TOP N` injection
@@ -31,6 +31,7 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 - **Dependency mapping** — full dependency analysis for tables and columns
 - **Schema management** — comprehensive schema organization and analysis
 - **Data quality validation** — integrity checks and comprehensive profiling
+- **Documentation automation** — generate schema documentation and ER diagrams
 
 ---
 
@@ -73,6 +74,12 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 |---|---|
 | `validate_data_integrity` | Validate data integrity for a table (FK violations, duplicates, null violations) |
 | `get_data_profile` | Get comprehensive data profile for a table including quality metrics |
+
+### Documentation (2 tools)
+| Tool | Description |
+|---|---|
+| `generate_schema_documentation` | Generate comprehensive schema documentation with tables, views, columns, and relationships |
+| `create_entity_relationship_diagram` | Create entity relationship diagram in Mermaid, PlantUML, or DOT format |
 
 ### Server & System (1 tool)
 | Tool | Description |
@@ -291,7 +298,9 @@ sql-server-mcp/
 │   │   ├── dependencyTools.ts            # get_table_dependencies
 │   │   ├── usageTools.ts                 # get_column_usage
 │   │   ├── dataIntegrityTools.ts         # validate_data_integrity
-│   │   └── dataProfileTools.ts          # get_data_profile
+│   │   ├── dataProfileTools.ts          # get_data_profile
+│   │   ├── documentationTools.ts         # generate_schema_documentation
+│   │   └── diagramTools.ts              # create_entity_relationship_diagram
 │   ├── types/index.ts                     # Shared TypeScript interfaces
 │   ├── utils/
 │   │   ├── sqlValidator.ts                # AST + regex query validation, TOP injection

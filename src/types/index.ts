@@ -336,3 +336,74 @@ export interface DataQualityMetrics {
     validityScore: number;
     issues: string[];
 }
+
+// Schema Documentation
+export interface SchemaDocumentation {
+    schemaName: string;
+    description: string;
+    tables: TableDocumentation[];
+    views: ViewDocumentation[];
+    createdAt: Date;
+}
+
+export interface TableDocumentation {
+    schema: string;
+    tableName: string;
+    description: string;
+    columns: ColumnDocumentation[];
+    indexes: string[];
+    constraints: string[];
+    foreignKeys: ForeignKeyDoc[];
+    rowEstimate: number;
+    lastModified: Date;
+}
+
+export interface ColumnDocumentation {
+    name: string;
+    dataType: string;
+    maxLength: number | null;
+    isNullable: boolean;
+    isPrimaryKey: boolean;
+    isForeignKey: boolean;
+    defaultValue: string | null;
+    description?: string;
+}
+
+export interface ForeignKeyDoc {
+    constraintName: string;
+    column: string;
+    referencedSchema: string;
+    referencedTable: string;
+    referencedColumn: string;
+}
+
+export interface ViewDocumentation {
+    schema: string;
+    viewName: string;
+    description: string;
+    definition: string;
+    referencedTables: string[];
+}
+
+// Entity Relationship Diagram
+export interface EntityRelationshipDiagram {
+    schemaName: string;
+    format: 'mermaid' | 'plantuml' | 'dot';
+    diagramCode: string;
+    tables: TableNode[];
+    relationships: RelationshipEdge[];
+}
+
+export interface TableNode {
+    id: string;
+    name: string;
+    columns: string[];
+    isView: boolean;
+}
+
+export interface RelationshipEdge {
+    from: string;
+    to: string;
+    type: 'one-to-one' | 'one-to-many' | 'many-to-many';
+    label: string;
+}
