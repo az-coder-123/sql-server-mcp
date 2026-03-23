@@ -15,7 +15,7 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 
 ## Features
 
-- **26 built-in tools** for comprehensive database analysis and management
+- **29 built-in tools** for comprehensive database analysis and management
 - **Read-only by design** — uses `db_datareader` role, blocks all destructive SQL
 - **SQL injection protection** — AST-based query validation + keyword blocklist
 - **Automatic row limits** — prevents memory overflow with smart `TOP N` injection
@@ -75,11 +75,18 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 | `validate_data_integrity` | Validate data integrity for a table (FK violations, duplicates, null violations) |
 | `get_data_profile` | Get comprehensive data profile for a table including quality metrics |
 
-### Documentation (2 tools)
+### Documentation (3 tools)
 | Tool | Description |
 |---|---|
 | `generate_schema_documentation` | Generate comprehensive schema documentation with tables, views, columns, and relationships |
 | `create_entity_relationship_diagram` | Create entity relationship diagram in Mermaid, PlantUML, or DOT format |
+| `generate_api_documentation` | Generate REST API documentation from database schema with inferred endpoints and schemas |
+
+### Migration & Comparison (2 tools)
+| Tool | Description |
+|---|---|
+| `create_migration_scripts` | Generate migration scripts for schema changes with up/down migrations |
+| `compare_schemas` | Compare two schemas to identify differences in tables, views, and procedures |
 
 ### Server & System (1 tool)
 | Tool | Description |
@@ -300,6 +307,9 @@ sql-server-mcp/
 │   │   ├── dataIntegrityTools.ts         # validate_data_integrity
 │   │   ├── dataProfileTools.ts          # get_data_profile
 │   │   ├── documentationTools.ts         # generate_schema_documentation
+│   │   ├── apiDocumentationTools.ts     # generate_api_documentation
+│   │   ├── migrationTools.ts            # create_migration_scripts
+│   │   ├── schemaComparisonTools.ts     # compare_schemas
 │   │   └── diagramTools.ts              # create_entity_relationship_diagram
 │   ├── types/index.ts                     # Shared TypeScript interfaces
 │   ├── utils/

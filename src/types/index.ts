@@ -407,3 +407,128 @@ export interface RelationshipEdge {
     type: 'one-to-one' | 'one-to-many' | 'many-to-many';
     label: string;
 }
+
+// API Documentation
+export interface APIDocumentation {
+    title: string;
+    description: string;
+    version: string;
+    baseUrl: string;
+    endpoints: APIEndpoint[];
+    generatedAt: Date;
+}
+
+export interface APIEndpoint {
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
+    path: string;
+    summary: string;
+    description: string;
+    parameters: APIParameter[];
+    requestBody: APIRequestBody | null;
+    responses: APIResponse[];
+    tags: string[];
+}
+
+export interface APIParameter {
+    name: string;
+    in: 'query' | 'path' | 'header' | 'cookie';
+    description: string;
+    required: boolean;
+    type: string;
+    example?: unknown;
+}
+
+export interface APIRequestBody {
+    description: string;
+    contentType: string;
+    schema: unknown;
+}
+
+export interface APIResponse {
+    statusCode: number;
+    description: string;
+    contentType: string;
+    schema: unknown;
+}
+
+// Migration Scripts
+export interface MigrationScript {
+    name: string;
+    description: string;
+    type: 'create' | 'alter' | 'drop' | 'data';
+    upScript: string;
+    downScript: string;
+    estimatedTime: number;
+    riskLevel: 'low' | 'medium' | 'high';
+}
+
+// Schema Comparison
+export interface SchemaComparison {
+    sourceSchema: string;
+    targetSchema: string;
+    comparisonDate: Date;
+    summary: ComparisonSummary;
+    tableChanges: TableChange[];
+    viewChanges: ViewChange[];
+    procedureChanges: ProcedureChange[];
+}
+
+export interface ComparisonSummary {
+    tablesAdded: number;
+    tablesModified: number;
+    tablesRemoved: number;
+    viewsAdded: number;
+    viewsModified: number;
+    viewsRemoved: number;
+    proceduresAdded: number;
+    proceduresModified: number;
+    proceduresRemoved: number;
+}
+
+export interface TableChange {
+    tableName: string;
+    changeType: 'added' | 'modified' | 'removed';
+    columnChanges: ColumnChange[];
+    indexChanges: IndexChange[];
+    constraintChanges: ConstraintChange[];
+}
+
+export interface ColumnChange {
+    columnName: string;
+    changeType: 'added' | 'modified' | 'removed';
+    oldDefinition?: ColumnDefinition;
+    newDefinition?: ColumnDefinition;
+}
+
+export interface ColumnDefinition {
+    dataType: string;
+    isNullable: boolean;
+    defaultValue: string | null;
+    maxLength: number | null;
+}
+
+export interface IndexChange {
+    indexName: string;
+    changeType: 'added' | 'removed';
+    definition?: string;
+}
+
+export interface ConstraintChange {
+    constraintName: string;
+    changeType: 'added' | 'removed' | 'modified';
+    definition?: string;
+}
+
+export interface ViewChange {
+    viewName: string;
+    changeType: 'added' | 'modified' | 'removed';
+    oldDefinition?: string;
+    newDefinition?: string;
+}
+
+export interface ProcedureChange {
+    procedureName: string;
+    changeType: 'added' | 'modified' | 'removed';
+    oldDefinition?: string;
+    newDefinition?: string;
+}
