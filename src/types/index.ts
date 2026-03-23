@@ -269,3 +269,70 @@ export interface ColumnUsage {
     foreignKeyRelationships: string[];
     inIndexes: boolean;
 }
+
+// Data Integrity Validation
+export interface DataIntegrityReport {
+    schema: string;
+    tableName: string;
+    integrityScore: number;
+    foreignKeyViolations: ForeignKeyViolation[];
+    duplicateRecords: DuplicateIssue[];
+    nullViolations: NullViolation[];
+    recommendations: string[];
+}
+
+export interface ForeignKeyViolation {
+    constraintName: string;
+    column: string;
+    referencedTable: string;
+    referencedColumn: string;
+    orphanCount: number;
+    sampleValues: string[];
+}
+
+export interface DuplicateIssue {
+    columns: string[];
+    duplicateCount: number;
+    sampleRows: Record<string, unknown>[];
+}
+
+export interface NullViolation {
+    columnName: string;
+    constraintType: string;
+    actualNullCount: number;
+}
+
+// Comprehensive Data Profile
+export interface ComprehensiveDataProfile {
+    schema: string;
+    tableName: string;
+    overview: TableOverview;
+    columnProfiles: DetailedColumnProfile[];
+    dataQualityMetrics: DataQualityMetrics;
+}
+
+export interface TableOverview {
+    rowCount: number;
+    dataSizeMB: number;
+    columnCount: number;
+    createdAt: Date | null;
+    lastModified: Date | null;
+}
+
+export interface DetailedColumnProfile extends ColumnDistribution {
+    outliers: string[];
+    patternAnalysis: PatternAnalysis;
+}
+
+export interface PatternAnalysis {
+    commonPatterns: string[];
+    patternCounts: Record<string, number>;
+}
+
+export interface DataQualityMetrics {
+    overallScore: number;
+    completenessScore: number;
+    consistencyScore: number;
+    validityScore: number;
+    issues: string[];
+}

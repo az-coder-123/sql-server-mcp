@@ -11,6 +11,8 @@ import { invalidateCache } from './cache/schemaCache';
 import { closePool } from './config/database';
 import { getColumnDistribution } from './tools/columnTools';
 import { listConstraints } from './tools/constraintTools';
+import { validateDataIntegrity } from './tools/dataIntegrityTools';
+import { getDataProfile } from './tools/dataProfileTools';
 import { getTableDependencies } from './tools/dependencyTools';
 import { exportTableData } from './tools/exportTools';
 import { getProcedureDefinition } from './tools/procedureDefinitionTools';
@@ -317,6 +319,36 @@ server.registerTool(
     },
     async ({ tableName, columnName, schema }) =>
         formatResult(await getColumnUsage(tableName, columnName, schema))
+);
+
+server.registerTool(
+    'validate_data_integrity',
+    {
+        description: 'Validate data integrity for a table (FK violations, duplicates, null violations)',
+        inputSchema: z.object({
+            tableName: z.string().describe('Name of the table'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+            checkFK: z.boolean().optional().describe('Check foreign key violations (default: true)'),
+            checkDuplicates: z.boolean().optional().describe('Check duplicate records (default: true)'),
+            checkNulls: z.boolean().optional().describe('Check null violations (default: true)'),
+        }),
+    },
+    async ({ tableName, schema, checkFK, checkDuplicates, checkNulls }) =>
+        formatResult(await validateDataIntegrity(tableName, schema, checkFK, checkDuplicates, checkNulls))
+);
+
+server.registerTool(
+    'get_data_profile',
+    {
+        description: 'Get comprehensive data profile for a table including quality metrics',
+        inputSchema: z.object({
+            tableName: z.string().describe('Name of the table'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+            sampleSize: z.number().optional().describe('Number of rows to sample (default: 10000)'),
+        }),
+    },
+    async ({ tableName, schema, sampleSize }) =>
+        formatResult(await getDataProfile(tableName, schema, sampleSize))
 );
 
 server.registerTool(

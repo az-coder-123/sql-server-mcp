@@ -15,7 +15,7 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 
 ## Features
 
-- **22 built-in tools** for comprehensive database analysis and management
+- **24 built-in tools** for comprehensive database analysis and management
 - **Read-only by design** — uses `db_datareader` role, blocks all destructive SQL
 - **SQL injection protection** — AST-based query validation + keyword blocklist
 - **Automatic row limits** — prevents memory overflow with smart `TOP N` injection
@@ -30,19 +30,20 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 - **Enhanced profiling** — detailed column distribution with pattern recognition
 - **Dependency mapping** — full dependency analysis for tables and columns
 - **Schema management** — comprehensive schema organization and analysis
+- **Data quality validation** — integrity checks and comprehensive profiling
 
 ---
 
 ## Available Tools
 
-### Database & Schema
+### Database & Schema (3 tools)
 | Tool | Description |
 |---|---|
 | `list_databases` | List all user-accessible databases on the SQL Server instance |
 | `list_schemas` | List all schemas in database with table and view counts |
 | `list_tables` | List tables and views in a specific schema |
 
-### Schema Exploration
+### Schema Exploration (5 tools)
 | Tool | Description |
 |---|---|
 | `describe_table` | Get column details: name, type, nullable, PK, description |
@@ -51,7 +52,7 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 | `get_view_definition` | Get SQL definition of a view along with referenced tables |
 | `list_constraints` | List all constraints (PK, FK, Unique, Check) for a table |
 
-### Data Analysis
+### Data Analysis (6 tools)
 | Tool | Description |
 |---|---|
 | `get_table_statistics` | Get table statistics including row count, size, and timestamps |
@@ -61,24 +62,30 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 | `list_stored_procedures` | List all stored procedures and functions with parameters |
 | `get_procedure_definition` | Get full SQL definition of a stored procedure or function |
 
-### Dependencies & Usage
+### Dependencies & Usage (2 tools)
 | Tool | Description |
 |---|---|
 | `get_table_dependencies` | Get full dependency map for a table (what it depends on and what depends on it) |
 | `get_column_usage` | Get detailed usage information for a specific column (views, procedures, foreign keys, indexes) |
 
-### Server & System
+### Data Quality (2 tools)
+| Tool | Description |
+|---|---|
+| `validate_data_integrity` | Validate data integrity for a table (FK violations, duplicates, null violations) |
+| `get_data_profile` | Get comprehensive data profile for a table including quality metrics |
+
+### Server & System (1 tool)
 | Tool | Description |
 |---|---|
 | `get_server_info` | Get SQL Server information including version, edition, and status |
 
-### Security & Users
+### Security & Users (2 tools)
 | Tool | Description |
 |---|---|
 | `list_users` | List all database users and their roles |
 | `get_user_permissions` | Get detailed permissions for a specific user |
 
-### Data Export & Query
+### Data Export & Query (3 tools)
 | Tool | Description |
 |---|---|
 | `execute_read_query` | Execute a validated read-only SELECT query |
@@ -282,7 +289,9 @@ sql-server-mcp/
 │   │   ├── procedureDefinitionTools.ts     # get_procedure_definition
 │   │   ├── userTools.ts                   # list_users, get_user_permissions
 │   │   ├── dependencyTools.ts            # get_table_dependencies
-│   │   └── usageTools.ts                 # get_column_usage
+│   │   ├── usageTools.ts                 # get_column_usage
+│   │   ├── dataIntegrityTools.ts         # validate_data_integrity
+│   │   └── dataProfileTools.ts          # get_data_profile
 │   ├── types/index.ts                     # Shared TypeScript interfaces
 │   ├── utils/
 │   │   ├── sqlValidator.ts                # AST + regex query validation, TOP injection
