@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import { invalidateCache } from './cache/schemaCache';
 import { closePool } from './config/database';
+import { getColumnDistribution } from './tools/columnTools';
 import { listConstraints } from './tools/constraintTools';
 import { exportTableData } from './tools/exportTools';
 import { getProcedureDefinition } from './tools/procedureDefinitionTools';
@@ -25,6 +26,7 @@ import { listStoredProcedures } from './tools/storedProcedureTools';
 import { analyzeTable } from './tools/tableAnalysisTools';
 import { getTableIndexes } from './tools/tableIndexTools';
 import { getTableStatistics } from './tools/tableStatisticsTools';
+import { getUserPermissions, listUsers } from './tools/userTools';
 import { getViewDefinition } from './tools/viewTools';
 import { ToolResult } from './types';
 
@@ -241,6 +243,44 @@ server.registerTool(
     },
     async ({ procedureName, schema }) =>
         formatResult(await getProcedureDefinition(procedureName, schema))
+);
+
+server.registerTool(
+    'list_users',
+    { description: 'List all database users and their roles' },
+    async () => formatResult(await listUsers())
+);
+
+server.registerTool(
+    'get_user_permissions',
+    {
+        description: 'Get detailed permissions for a specific user',
+        inputSchema: z.object({
+            userName: z.string().describe('Name of the user'),
+            objectType: z
+                .enum(['TABLE', 'VIEW', 'PROCEDURE', 'FUNCTION', 'SCHEMA'])
+                .optional()
+                .describe('Filter by object type'),
+        }),
+    },
+    async ({ userName, objectType }) =>
+        formatResult(await getUserPermissions(userName, objectType))
+);
+
+server.registerTool(
+    'get_column_distribution',
+    {
+        description: 'Get detailed distribution statistics for a specific column',
+        inputSchema: z.object({
+            tableName: z.string().describe('Name of the table'),
+            columnName: z.string().describe('Name of the column'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+            topN: z.number().optional().describe('Number of top values to return (default: 20)'),
+            includeHistogram: z.boolean().optional().describe('Include histogram analysis (default: false)'),
+        }),
+    },
+    async ({ tableName, columnName, schema, topN, includeHistogram }) =>
+        formatResult(await getColumnDistribution(tableName, columnName, schema, topN, includeHistogram))
 );
 
 server.registerTool(

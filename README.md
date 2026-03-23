@@ -15,7 +15,7 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 
 ## Features
 
-- **16 built-in tools** for comprehensive database analysis and management
+- **19 built-in tools** for comprehensive database analysis and management
 - **Read-only by design** — uses `db_datareader` role, blocks all destructive SQL
 - **SQL injection protection** — AST-based query validation + keyword blocklist
 - **Automatic row limits** — prevents memory overflow with smart `TOP N` injection
@@ -26,6 +26,8 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 - **Data analysis** — table statistics, index information, and column distribution
 - **Data export** — export table data to JSON or CSV format
 - **Complete schema understanding** — views, constraints, stored procedures, and server info
+- **Security auditing** — user management and permission analysis
+- **Enhanced profiling** — detailed column distribution with pattern recognition
 
 ---
 
@@ -48,6 +50,7 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 | `get_table_statistics` | Get table statistics including row count, size, and timestamps |
 | `get_table_indexes` | Get all indexes for a table with column details |
 | `analyze_table` | Analyze table data to get distribution statistics for each column |
+| `get_column_distribution` | Get detailed distribution statistics for a specific column with pattern recognition |
 | `list_stored_procedures` | List all stored procedures and functions with parameters |
 | `get_procedure_definition` | Get full SQL definition of a stored procedure or function |
 
@@ -55,6 +58,12 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 | Tool | Description |
 |---|---|
 | `get_server_info` | Get SQL Server information including version, edition, and status |
+
+### Security & Users
+| Tool | Description |
+|---|---|
+| `list_users` | List all database users and their roles |
+| `get_user_permissions` | Get detailed permissions for a specific user |
 
 ### Data Export & Query
 | Tool | Description |
@@ -242,28 +251,30 @@ This server is designed for **read-only** database access with multiple layers o
 ```
 sql-server-mcp/
 ├── src/
-│   ├── index.ts                      # Server entry point, tool registration, transport
-│   ├── config/database.ts               # Connection pool, env vars
+│   ├── index.ts                          # Server entry point, tool registration, transport
+│   ├── config/database.ts                   # Connection pool, env vars
 │   ├── tools/
-│   │   ├── schemaTools.ts              # list_databases, list_tables, describe_table, relationships, search
-│   │   ├── queryTools.ts               # execute_read_query
-│   │   ├── tableStatisticsTools.ts     # get_table_statistics
-│   │   ├── tableIndexTools.ts          # get_table_indexes
-│   │   ├── tableAnalysisTools.ts       # analyze_table
-│   │   ├── storedProcedureTools.ts      # list_stored_procedures
-│   │   ├── exportTools.ts              # export_table_data
-│   │   ├── viewTools.ts                # get_view_definition
-│   │   ├── constraintTools.ts           # list_constraints
-│   │   ├── serverInfoTools.ts          # get_server_info
-│   │   └── procedureDefinitionTools.ts # get_procedure_definition
-│   ├── types/index.ts                 # Shared TypeScript interfaces
+│   │   ├── schemaTools.ts                 # list_databases, list_tables, describe_table, relationships, search
+│   │   ├── queryTools.ts                  # execute_read_query
+│   │   ├── tableStatisticsTools.ts          # get_table_statistics
+│   │   ├── tableIndexTools.ts             # get_table_indexes
+│   │   ├── tableAnalysisTools.ts          # analyze_table
+│   │   ├── storedProcedureTools.ts          # list_stored_procedures
+│   │   ├── exportTools.ts                 # export_table_data
+│   │   ├── viewTools.ts                   # get_view_definition
+│   │   ├── constraintTools.ts              # list_constraints
+│   │   ├── serverInfoTools.ts             # get_server_info
+│   │   ├── procedureDefinitionTools.ts     # get_procedure_definition
+│   │   ├── userTools.ts                   # list_users, get_user_permissions
+│   │   └── columnTools.ts                # get_column_distribution
+│   ├── types/index.ts                     # Shared TypeScript interfaces
 │   ├── utils/
-│   │   ├── sqlValidator.ts            # AST + regex query validation, TOP injection
-│   │   └── errorMapper.ts             # SQL error code → AI-friendly messages
-│   └── cache/schemaCache.ts           # In-memory TTL cache
-├── tests/                              # Unit tests (vitest)
-├── dist/                               # Compiled output (npm run build)
-├── .env.example                        # Environment variable template
+│   │   ├── sqlValidator.ts                # AST + regex query validation, TOP injection
+│   │   └── errorMapper.ts                 # SQL error code → AI-friendly messages
+│   └── cache/schemaCache.ts              # In-memory TTL cache
+├── tests/                                # Unit tests (vitest)
+├── dist/                                 # Compiled output (npm run build)
+├── .env.example                          # Environment variable template
 └── package.json
 ```
 

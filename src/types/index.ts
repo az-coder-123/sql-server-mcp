@@ -176,3 +176,60 @@ export interface ProcedureDefinition {
     definition: string;
     parameters: ProcedureParameter[];
 }
+
+// Database Users
+export interface DatabaseUser {
+    name: string;
+    type: string;
+    defaultSchema: string;
+    authenticationType: string;
+    loginName: string | null;
+    roles: string[];
+}
+
+// User Permissions
+export interface UserPermission {
+    objectType: string;
+    objectName: string;
+    schema: string;
+    permissionName: string;
+    state: string;
+    grantOption: boolean;
+    columnName: string | null;
+}
+
+// Column Distribution
+export interface ColumnDistribution {
+    schema: string;
+    tableName: string;
+    columnName: string;
+    dataType: string;
+    totalRows: number;
+    nullCount: number;
+    nullPercentage: number;
+    distinctCount: number;
+    topValues: ValueCount[];
+    numericStats: NumericStats | null;
+    stringStats: StringStats | null;
+}
+
+export interface NumericStats {
+    min: number;
+    max: number;
+    avg: number;
+    median: number;
+    stdDev: number;
+}
+
+export interface StringStats {
+    avgLength: number;
+    maxLength: number;
+    minLength: number;
+    patternMatches: PatternMatch[];
+}
+
+export interface PatternMatch {
+    pattern: string;
+    count: number;
+    percentage: number;
+}
