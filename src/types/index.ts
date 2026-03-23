@@ -57,3 +57,80 @@ export interface SqlValidationResult {
     error?: string;
     sanitizedQuery?: string;
 }
+
+// Table Statistics
+export interface TableStatistics {
+    schema: string;
+    name: string;
+    rowCount: number;
+    dataSizeMB: number;
+    indexSizeMB: number;
+    totalSizeMB: number;
+    createdAt: Date | null;
+    lastModified: Date | null;
+}
+
+// Table Indexes
+export interface TableIndex {
+    name: string;
+    type: string;
+    isUnique: boolean;
+    isPrimaryKey: boolean;
+    columns: IndexColumn[];
+    filterDefinition: string | null;
+}
+
+export interface IndexColumn {
+    name: string;
+    isDescending: boolean;
+    isIncluded: boolean;
+}
+
+// Stored Procedures
+export interface StoredProcedure {
+    schema: string;
+    name: string;
+    type: string;
+    createdAt: Date;
+    lastModified: Date;
+    parameters: ProcedureParameter[];
+}
+
+export interface ProcedureParameter {
+    name: string;
+    dataType: string;
+    maxLength: number | null;
+    isOutput: boolean;
+    hasDefaultValue: boolean;
+}
+
+// Table Analysis
+export interface TableAnalysis {
+    schema: string;
+    name: string;
+    rowCount: number;
+    columnAnalysis: ColumnAnalysis[];
+}
+
+export interface ColumnAnalysis {
+    name: string;
+    dataType: string;
+    nullCount: number;
+    nullPercentage: number;
+    distinctCount: number;
+    topValues: ValueCount[];
+}
+
+export interface ValueCount {
+    value: string;
+    count: number;
+}
+
+// Export Result
+export interface ExportResult {
+    schema: string;
+    table: string;
+    format: 'json' | 'csv';
+    rowCount: number;
+    data: string;
+}

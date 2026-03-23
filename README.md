@@ -15,7 +15,7 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 
 ## Features
 
-- **7 built-in tools** for schema exploration and data querying
+- **12 built-in tools** for comprehensive database analysis and data management
 - **Read-only by design** — uses `db_datareader` role, blocks all destructive SQL
 - **SQL injection protection** — AST-based query validation + keyword blocklist
 - **Automatic row limits** — prevents memory overflow with smart `TOP N` injection
@@ -23,11 +23,14 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 - **Schema caching** — 1-hour TTL metadata cache reduces redundant DB calls
 - **Unicode/Vietnamese support** — full NVARCHAR UTF-8 passthrough
 - **Dual transport** — `stdio` (default) for local AI tools, `HTTP/SSE` for web clients
+- **Data analysis** — table statistics, index information, and column distribution
+- **Data export** — export table data to JSON or CSV format
 
 ---
 
 ## Available Tools
 
+### Schema Exploration
 | Tool | Description |
 |---|---|
 | `list_databases` | List all user-accessible databases on the SQL Server instance |
@@ -35,7 +38,20 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 | `describe_table` | Get column details: name, type, nullable, PK, description |
 | `get_table_relationships` | Get foreign key mappings for a table (guides JOINs) |
 | `search_tables` | Search tables/columns/descriptions by keyword |
+
+### Data Analysis
+| Tool | Description |
+|---|---|
+| `get_table_statistics` | Get table statistics including row count, size, and timestamps |
+| `get_table_indexes` | Get all indexes for a table with column details |
+| `analyze_table` | Analyze table data to get distribution statistics for each column |
+| `list_stored_procedures` | List all stored procedures and functions with parameters |
+
+### Data Export & Query
+| Tool | Description |
+|---|---|
 | `execute_read_query` | Execute a validated read-only SELECT query |
+| `export_table_data` | Export table data to JSON or CSV format |
 | `clear_cache` | Clear the metadata cache to force fresh data |
 
 ---
@@ -169,7 +185,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS)
 ### Claude Code (CLI)
 
 ```bash
-claude --mcp-config ./mcp-config.json "Show me all tables in the database"
+claude --mcp-config ./mcp-config.json "Show me all tables in database"
 ```
 
 Where `mcp-config.json` uses the same `mcpServers` format as Claude Desktop above.
@@ -217,19 +233,24 @@ This server is designed for **read-only** database access with multiple layers o
 ```
 sql-server-mcp/
 ├── src/
-│   ├── index.ts              # Server entry point, tool registration, transport
-│   ├── config/database.ts    # Connection pool, env vars
+│   ├── index.ts                    # Server entry point, tool registration, transport
+│   ├── config/database.ts          # Connection pool, env vars
 │   ├── tools/
-│   │   ├── schemaTools.ts    # list_databases, list_tables, describe_table, relationships, search
-│   │   └── queryTools.ts     # execute_read_query
-│   ├── types/index.ts        # Shared TypeScript interfaces
+│   │   ├── schemaTools.ts          # list_databases, list_tables, describe_table, relationships, search
+│   │   ├── queryTools.ts           # execute_read_query
+│   │   ├── tableStatisticsTools.ts # get_table_statistics
+│   │   ├── tableIndexTools.ts      # get_table_indexes
+│   │   ├── tableAnalysisTools.ts   # analyze_table
+│   │   ├── storedProcedureTools.ts # list_stored_procedures
+│   │   └── exportTools.ts         # export_table_data
+│   ├── types/index.ts              # Shared TypeScript interfaces
 │   ├── utils/
-│   │   ├── sqlValidator.ts   # AST + regex query validation, TOP injection
-│   │   └── errorMapper.ts    # SQL error code → AI-friendly messages
-│   └── cache/schemaCache.ts  # In-memory TTL cache
-├── tests/                    # Unit tests (vitest)
-├── dist/                     # Compiled output (npm run build)
-├── .env.example              # Environment variable template
+│   │   ├── sqlValidator.ts         # AST + regex query validation, TOP injection
+│   │   └── errorMapper.ts          # SQL error code → AI-friendly messages
+│   └── cache/schemaCache.ts        # In-memory TTL cache
+├── tests/                          # Unit tests (vitest)
+├── dist/                           # Compiled output (npm run build)
+├── .env.example                    # Environment variable template
 └── package.json
 ```
 

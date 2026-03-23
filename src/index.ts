@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import { invalidateCache } from './cache/schemaCache';
 import { closePool } from './config/database';
+import { exportTableData } from './tools/exportTools';
 import { executeReadQuery } from './tools/queryTools';
 import {
     describeTable,
@@ -17,6 +18,10 @@ import {
     listTables,
     searchTables,
 } from './tools/schemaTools';
+import { listStoredProcedures } from './tools/storedProcedureTools';
+import { analyzeTable } from './tools/tableAnalysisTools';
+import { getTableIndexes } from './tools/tableIndexTools';
+import { getTableStatistics } from './tools/tableStatisticsTools';
 import { ToolResult } from './types';
 
 dotenv.config();
@@ -35,21 +40,24 @@ function formatResult(result: ToolResult) {
 
 // --- Create MCP Server ---
 
-const server = new McpServer({
-    name: 'sql-server-mcp',
-    version: '1.0.0',
-}, {
-    capabilities: {
-        tools: {},
+const server = new McpServer(
+    {
+        name: 'sql-server-mcp',
+        version: '1.0.0',
     },
-});
+    {
+        capabilities: {
+            tools: {},
+        },
+    }
+);
 
 // --- Register Tools ---
 
 server.registerTool(
     'list_databases',
     { description: 'List all user-accessible databases on the SQL Server instance' },
-    async () => formatResult(await listDatabases()),
+    async () => formatResult(await listDatabases())
 );
 
 server.registerTool(
@@ -60,7 +68,7 @@ server.registerTool(
             schema: z.string().optional().describe('Schema name (default: dbo)'),
         }),
     },
-    async ({ schema }) => formatResult(await listTables(schema)),
+    async ({ schema }) => formatResult(await listTables(schema))
 );
 
 server.registerTool(
@@ -72,7 +80,8 @@ server.registerTool(
             schema: z.string().optional().describe('Schema name (default: dbo)'),
         }),
     },
-    async ({ tableName, schema }) => formatResult(await describeTable(tableName, schema)),
+    async ({ tableName, schema }) =>
+        formatResult(await describeTable(tableName, schema))
 );
 
 server.registerTool(
@@ -84,7 +93,8 @@ server.registerTool(
             schema: z.string().optional().describe('Schema name (default: dbo)'),
         }),
     },
-    async ({ tableName, schema }) => formatResult(await getTableRelationships(tableName, schema)),
+    async ({ tableName, schema }) =>
+        formatResult(await getTableRelationships(tableName, schema))
 );
 
 server.registerTool(
@@ -92,10 +102,12 @@ server.registerTool(
     {
         description: 'Search for tables/columns/descriptions matching a keyword',
         inputSchema: z.object({
-            keyword: z.string().describe('Search keyword to match table names, column names, or descriptions'),
+            keyword: z
+                .string()
+                .describe('Search keyword to match table names, column names, or descriptions'),
         }),
     },
-    async ({ keyword }) => formatResult(await searchTables(keyword)),
+    async ({ keyword }) => formatResult(await searchTables(keyword))
 );
 
 server.registerTool(
@@ -106,7 +118,81 @@ server.registerTool(
             sqlQuery: z.string().describe('T-SQL SELECT query to execute'),
         }),
     },
-    async ({ sqlQuery }) => formatResult(await executeReadQuery(sqlQuery)),
+    async ({ sqlQuery }) => formatResult(await executeReadQuery(sqlQuery))
+);
+
+server.registerTool(
+    'get_table_statistics',
+    {
+        description: 'Get table statistics including row count, size, and timestamps',
+        inputSchema: z.object({
+            tableName: z.string().describe('Name of the table'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
+    },
+    async ({ tableName, schema }) =>
+        formatResult(await getTableStatistics(tableName, schema))
+);
+
+server.registerTool(
+    'get_table_indexes',
+    {
+        description: 'Get all indexes for a table with column details',
+        inputSchema: z.object({
+            tableName: z.string().describe('Name of the table'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
+    },
+    async ({ tableName, schema }) =>
+        formatResult(await getTableIndexes(tableName, schema))
+);
+
+server.registerTool(
+    'analyze_table',
+    {
+        description: 'Analyze table data to get distribution statistics for each column',
+        inputSchema: z.object({
+            tableName: z.string().describe('Name of the table'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
+    },
+    async ({ tableName, schema }) => formatResult(await analyzeTable(tableName, schema))
+);
+
+server.registerTool(
+    'list_stored_procedures',
+    {
+        description: 'List all stored procedures and functions with parameters',
+        inputSchema: z.object({
+            schema: z
+                .string()
+                .optional()
+                .describe('Schema name to filter (default: all schemas)'),
+        }),
+    },
+    async ({ schema }) => formatResult(await listStoredProcedures(schema))
+);
+
+server.registerTool(
+    'export_table_data',
+    {
+        description: 'Export table data to JSON or CSV format',
+        inputSchema: z.object({
+            tableName: z.string().describe('Name of the table'),
+            format: z.enum(['json', 'csv']).describe('Export format'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+            whereClause: z
+                .string()
+                .optional()
+                .describe('Optional WHERE clause to filter data'),
+            limit: z
+                .number()
+                .optional()
+                .describe('Maximum number of rows to export (default: 1000)'),
+        }),
+    },
+    async ({ tableName, format, schema, whereClause, limit }) =>
+        formatResult(await exportTableData(tableName, format, schema, whereClause, limit))
 );
 
 server.registerTool(
@@ -114,8 +200,12 @@ server.registerTool(
     { description: 'Clear the schema metadata cache to force fresh data from the database' },
     async () => {
         invalidateCache();
-        return { content: [{ type: 'text' as const, text: 'Cache cleared successfully.' }] };
-    },
+        return {
+            content: [
+                { type: 'text' as const, text: 'Cache cleared successfully.' },
+            ],
+        };
+    }
 );
 
 // --- Start Server ---
