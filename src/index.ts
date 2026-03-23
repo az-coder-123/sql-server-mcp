@@ -9,7 +9,9 @@ import { z } from 'zod';
 
 import { invalidateCache } from './cache/schemaCache';
 import { closePool } from './config/database';
+import { listConstraints } from './tools/constraintTools';
 import { exportTableData } from './tools/exportTools';
+import { getProcedureDefinition } from './tools/procedureDefinitionTools';
 import { executeReadQuery } from './tools/queryTools';
 import {
     describeTable,
@@ -18,10 +20,12 @@ import {
     listTables,
     searchTables,
 } from './tools/schemaTools';
+import { getServerInfo } from './tools/serverInfoTools';
 import { listStoredProcedures } from './tools/storedProcedureTools';
 import { analyzeTable } from './tools/tableAnalysisTools';
 import { getTableIndexes } from './tools/tableIndexTools';
 import { getTableStatistics } from './tools/tableStatisticsTools';
+import { getViewDefinition } from './tools/viewTools';
 import { ToolResult } from './types';
 
 dotenv.config();
@@ -193,6 +197,50 @@ server.registerTool(
     },
     async ({ tableName, format, schema, whereClause, limit }) =>
         formatResult(await exportTableData(tableName, format, schema, whereClause, limit))
+);
+
+server.registerTool(
+    'get_view_definition',
+    {
+        description: 'Get the SQL definition of a view along with referenced tables',
+        inputSchema: z.object({
+            viewName: z.string().describe('Name of the view'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
+    },
+    async ({ viewName, schema }) =>
+        formatResult(await getViewDefinition(viewName, schema))
+);
+
+server.registerTool(
+    'list_constraints',
+    {
+        description: 'List all constraints (PK, FK, Unique, Check) for a table or all tables',
+        inputSchema: z.object({
+            tableName: z.string().optional().describe('Optional table name to filter constraints'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
+    },
+    async ({ tableName, schema }) => formatResult(await listConstraints(tableName, schema))
+);
+
+server.registerTool(
+    'get_server_info',
+    { description: 'Get SQL Server information including version, edition, and status' },
+    async () => formatResult(await getServerInfo())
+);
+
+server.registerTool(
+    'get_procedure_definition',
+    {
+        description: 'Get the full SQL definition of a stored procedure or function',
+        inputSchema: z.object({
+            procedureName: z.string().describe('Name of the stored procedure or function'),
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
+    },
+    async ({ procedureName, schema }) =>
+        formatResult(await getProcedureDefinition(procedureName, schema))
 );
 
 server.registerTool(

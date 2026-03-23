@@ -134,3 +134,45 @@ export interface ExportResult {
     rowCount: number;
     data: string;
 }
+
+// View Definition
+export interface ViewDefinition {
+    schema: string;
+    name: string;
+    definition: string;
+    referencedTables: ReferencedTable[];
+}
+
+export interface ReferencedTable {
+    schema: string;
+    name: string;
+}
+
+// Constraints
+export interface TableConstraint {
+    schema: string;
+    tableName: string;
+    constraintName: string;
+    constraintType: string;
+    columns: string[];
+    definition: string | null;
+}
+
+// Server Information
+export interface ServerInfo {
+    version: string;
+    edition: string;
+    serverName: string;
+    currentDatabase: string;
+    uptime: number | null;
+    collation: string;
+}
+
+// Stored Procedure Definition
+export interface ProcedureDefinition {
+    schema: string;
+    name: string;
+    type: string;
+    definition: string;
+    parameters: ProcedureParameter[];
+}
