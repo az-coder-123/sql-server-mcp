@@ -21,6 +21,7 @@ import { createEntityRelationshipDiagram } from './tools/diagramTools';
 import { generateSchemaDocumentation } from './tools/documentationTools';
 import { exportTableData } from './tools/exportTools';
 import { createMigrationScripts } from './tools/migrationTools';
+import { analyzeNormalizationLevel, analyzeQueryPerformance, analyzeSchemaChangeImpact, detectCircularDependencies, suggestIndexOptimizations } from './tools/performanceAnalysisTools';
 import { getProcedureDefinition } from './tools/procedureDefinitionTools';
 import { executeReadQuery } from './tools/queryTools';
 import { compareSchemas } from './tools/schemaComparisonTools';
@@ -566,6 +567,67 @@ server.registerTool(
         }),
     },
     async ({ keyword, searchIn }) => formatResult(await searchAcrossDatabases(keyword, searchIn))
+);
+
+// --- Performance & Analysis Tools ---
+
+server.registerTool(
+    'suggest_index_optimizations',
+    {
+        description: 'Analyze and suggest index improvements including missing, unused, and fragmented indexes',
+        inputSchema: z.object({
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+            topN: z.number().optional().describe('Number of recommendations to return (default: 10)'),
+        }),
+    },
+    async ({ schema, topN }) => formatResult(await suggestIndexOptimizations(schema, topN))
+);
+
+server.registerTool(
+    'analyze_query_performance',
+    {
+        description: 'Analyze query performance using execution statistics DMVs to find slow queries and bottlenecks',
+        inputSchema: z.object({
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+            topN: z.number().optional().describe('Number of results to return (default: 10)'),
+        }),
+    },
+    async ({ schema, topN }) => formatResult(await analyzeQueryPerformance(schema, topN))
+);
+
+server.registerTool(
+    'detect_circular_dependencies',
+    {
+        description: 'Detect circular dependencies in foreign key relationships',
+        inputSchema: z.object({
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
+    },
+    async ({ schema }) => formatResult(await detectCircularDependencies(schema))
+);
+
+server.registerTool(
+    'analyze_normalization_level',
+    {
+        description: 'Analyze normalization level of tables using heuristic approach (1NF, 2NF, 3NF detection)',
+        inputSchema: z.object({
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+            tableName: z.string().optional().describe('Specific table to analyze (default: all tables)'),
+        }),
+    },
+    async ({ schema, tableName }) => formatResult(await analyzeNormalizationLevel(schema, tableName))
+);
+
+server.registerTool(
+    'analyze_schema_change_impact',
+    {
+        description: 'Analyze impact of schema changes by finding all dependent objects',
+        inputSchema: z.object({
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+            tableName: z.string().describe('Table name to analyze impact for'),
+        }),
+    },
+    async ({ schema, tableName }) => formatResult(await analyzeSchemaChangeImpact(schema, tableName))
 );
 
 // --- Start Server ---
