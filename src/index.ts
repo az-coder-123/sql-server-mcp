@@ -40,6 +40,7 @@ import { getTableIndexes } from './tools/tableIndexTools';
 import { getTableStatistics } from './tools/tableStatisticsTools';
 import { getColumnUsage } from './tools/usageTools';
 import { getUserPermissions, listUsers } from './tools/userTools';
+import { auditUserPermissions, findUnusedStoredProcedures, listTriggers } from './tools/utilityTools';
 import { getViewDefinition } from './tools/viewTools';
 import { ToolResult } from './types';
 
@@ -628,6 +629,42 @@ server.registerTool(
         }),
     },
     async ({ schema, tableName }) => formatResult(await analyzeSchemaChangeImpact(schema, tableName))
+);
+
+// --- Utility Tools ---
+
+server.registerTool(
+    'find_unused_stored_procedures',
+    {
+        description: 'Find stored procedures that are not executed recently or never executed',
+        inputSchema: z.object({
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+            unusedDays: z.number().optional().describe('Number of days to consider as unused (default: 30)'),
+        }),
+    },
+    async ({ schema, unusedDays }) => formatResult(await findUnusedStoredProcedures(schema, unusedDays))
+);
+
+server.registerTool(
+    'list_triggers',
+    {
+        description: 'List all triggers in the database with details and dependencies',
+        inputSchema: z.object({
+            schema: z.string().optional().describe('Schema name (default: dbo)'),
+        }),
+    },
+    async ({ schema }) => formatResult(await listTriggers(schema))
+);
+
+server.registerTool(
+    'audit_user_permissions',
+    {
+        description: 'Audit user permissions for security analysis and compliance',
+        inputSchema: z.object({
+            userName: z.string().optional().describe('Specific user to audit (default: all users)'),
+        }),
+    },
+    async ({ userName }) => formatResult(await auditUserPermissions(userName))
 );
 
 // --- Start Server ---
