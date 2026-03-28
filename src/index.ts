@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { invalidateCache } from './cache/schemaCache';
 import { closePool } from './config/database';
 import { generateApiDocumentation } from './tools/apiDocumentationTools';
-import { backupDatabase, getBackupFileList, getBackupHeader, listBackups, restoreDatabase } from './tools/backupRestoreTools';
+import { backupDatabase, createDatabase, getBackupFileList, getBackupHeader, listBackups, restoreDatabase } from './tools/backupRestoreTools';
 import { getColumnDistribution } from './tools/columnTools';
 import { listConstraints } from './tools/constraintTools';
 import { getDatabaseSummary, listTablesAll, searchAcrossDatabases } from './tools/databaseManagementTools';
@@ -532,6 +532,22 @@ server.registerTool(
         }),
     },
     async ({ databaseName }) => formatResult(await listBackups(databaseName))
+);
+
+server.registerTool(
+    'create_database',
+    {
+        description: 'Create a new SQL Server database with specified options',
+        inputSchema: z.object({
+            databaseName: z.string().describe('Name of the database to create'),
+            collation: z.string().optional().describe('Collation for the database (default: server default)'),
+            initialSizeMB: z.number().optional().describe('Initial size in MB (default: server default)'),
+            maxSizeMB: z.number().optional().describe('Maximum size in MB (default: UNLIMITED)'),
+            fileGrowthMB: z.number().optional().describe('File growth increment in MB (default: 256)'),
+        }),
+    },
+    async ({ databaseName, collation, initialSizeMB, maxSizeMB, fileGrowthMB }) =>
+        formatResult(await createDatabase(databaseName, collation, initialSizeMB, maxSizeMB, fileGrowthMB))
 );
 
 // --- Database Management Tools ---

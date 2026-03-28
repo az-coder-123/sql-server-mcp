@@ -205,6 +205,97 @@ export async function restoreDatabase(
 }
 
 /**
+ * Create a new database with specified options
+ */
+export async function createDatabase(
+    databaseName: string,
+    collation?: string,
+    initialSizeMB?: number,
+    maxSizeMB?: number,
+    fileGrowthMB?: number
+): Promise<ToolResult> {
+    try {
+        const pool = await getPool();
+
+        // Check if database already exists
+        const dbCheck = await pool
+            .request()
+            .input('dbName', databaseName)
+            .query('SELECT name FROM sys.databases WHERE name = @dbName');
+
+        if (dbCheck.recordset.length > 0) {
+            return {
+                success: false,
+                error: {
+                    errorCode: 'DATABASE_EXISTS',
+                    message: `Database '${databaseName}' already exists.`,
+                    suggestion: 'Choose a different database name or use the existing database.',
+                },
+            };
+        }
+
+        // Build CREATE DATABASE command
+        let createCommand = `CREATE DATABASE [${databaseName}]`;
+
+        // Add ON PRIMARY clause
+        const dataFileOptions: string[] = [];
+        if (initialSizeMB) {
+            dataFileOptions.push(`SIZE = ${initialSizeMB}MB`);
+        }
+        dataFileOptions.push(`MAXSIZE = ${maxSizeMB ? maxSizeMB + 'MB' : 'UNLIMITED'}`);
+        dataFileOptions.push(`FILEGROWTH = ${fileGrowthMB ? fileGrowthMB + 'MB' : '256MB'}`);
+
+        createCommand += ` ON PRIMARY (NAME = N'${databaseName}', FILENAME = N'/var/opt/mssql/data/${databaseName}.mdf', ${dataFileOptions.join(', ')})`;
+
+        // Add LOG ON clause
+        const logFileSize = initialSizeMB ? Math.round(Math.max(initialSizeMB / 4, 8)) : 8;
+        const logFileMaxSize = maxSizeMB ? Math.round(Math.max(maxSizeMB / 4, 512)) : 'UNLIMITED';
+        const logFileGrowth = fileGrowthMB ? Math.round(Math.max(fileGrowthMB / 4, 64)) : 64;
+
+        createCommand += ` LOG ON (NAME = N'${databaseName}_log', FILENAME = N'/var/opt/mssql/data/${databaseName}_log.ldf', SIZE = ${logFileSize}MB, MAXSIZE = ${logFileMaxSize === 'UNLIMITED' ? 'UNLIMITED' : logFileMaxSize + 'MB'}, FILEGROWTH = ${logFileGrowth}MB)`;
+
+        // Add COLLATE if specified (must come after LOG ON)
+        if (collation) {
+            createCommand += ` COLLATE ${collation}`;
+        }
+
+        // Execute CREATE DATABASE
+        await pool.request().query(createCommand);
+
+        // Get created database info
+        const newDbInfo = await pool
+            .request()
+            .input('dbName', databaseName)
+            .query(`
+                SELECT 
+                    name AS databaseName,
+                    database_id AS databaseId,
+                    create_date AS createdAt,
+                    collation_name AS collation,
+                    state_desc AS state
+                FROM sys.databases 
+                WHERE name = @dbName
+            `);
+
+        const dbInfo = newDbInfo.recordset[0];
+
+        return {
+            success: true,
+            data: {
+                databaseName: dbInfo.databaseName,
+                databaseId: dbInfo.databaseId,
+                createdAt: dbInfo.createdAt,
+                collation: dbInfo.collation,
+                state: dbInfo.state,
+                message: `Database '${databaseName}' created successfully.`,
+            },
+        };
+    } catch (err) {
+        return mapSqlError(err, `CREATE DATABASE [${databaseName}]`);
+    }
+}
+
+/**
  * List all backup devices and recent backups for a database
  */
 export async function listBackups(databaseName?: string): Promise<ToolResult> {
