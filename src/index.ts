@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { invalidateCache } from './cache/schemaCache';
 import { closePool } from './config/database';
 import { generateApiDocumentation } from './tools/apiDocumentationTools';
+import { backupDatabase, getBackupFileList, getBackupHeader, listBackups, restoreDatabase } from './tools/backupRestoreTools';
 import { getColumnDistribution } from './tools/columnTools';
 import { listConstraints } from './tools/constraintTools';
 import { validateDataIntegrity } from './tools/dataIntegrityTools';
@@ -463,6 +464,71 @@ server.registerTool(
             ],
         };
     }
+);
+
+// --- Backup & Restore Tools ---
+
+server.registerTool(
+    'backup_database',
+    {
+        description: 'Backup a SQL Server database to a .bak file with optional compression',
+        inputSchema: z.object({
+            databaseName: z.string().describe('Name of the database to backup'),
+            backupPath: z.string().describe('Full path for the backup file (e.g., /var/opt/mssql/backup/mydb.bak)'),
+            backupType: z.enum(['FULL', 'DIFFERENTIAL']).optional().describe('Backup type: FULL or DIFFERENTIAL (default: FULL)'),
+            description: z.string().optional().describe('Optional description for the backup'),
+        }),
+    },
+    async ({ databaseName, backupPath, backupType, description }) =>
+        formatResult(await backupDatabase(databaseName, backupPath, backupType, description))
+);
+
+server.registerTool(
+    'restore_database',
+    {
+        description: 'Restore a SQL Server database from a .bak file',
+        inputSchema: z.object({
+            databaseName: z.string().describe('Name of the database to restore'),
+            backupPath: z.string().describe('Full path to the backup file (e.g., /var/opt/mssql/backup/mydb.bak)'),
+            fileMoves: z.record(z.string(), z.string()).optional().describe('Optional map of logical file names to new physical paths'),
+            withReplace: z.boolean().optional().describe('Replace existing database if it exists (default: false)'),
+        }),
+    },
+    async ({ databaseName, backupPath, fileMoves, withReplace }) =>
+        formatResult(await restoreDatabase(databaseName, backupPath, fileMoves, withReplace))
+);
+
+server.registerTool(
+    'get_backup_file_list',
+    {
+        description: 'Get the list of data and log files contained in a backup file',
+        inputSchema: z.object({
+            backupPath: z.string().describe('Full path to the backup file'),
+        }),
+    },
+    async ({ backupPath }) => formatResult(await getBackupFileList(backupPath))
+);
+
+server.registerTool(
+    'get_backup_header',
+    {
+        description: 'Get backup metadata and header information from a .bak file',
+        inputSchema: z.object({
+            backupPath: z.string().describe('Full path to the backup file'),
+        }),
+    },
+    async ({ backupPath }) => formatResult(await getBackupHeader(backupPath))
+);
+
+server.registerTool(
+    'list_backups',
+    {
+        description: 'List recent backup history from msdb, optionally filtered by database name',
+        inputSchema: z.object({
+            databaseName: z.string().optional().describe('Filter by database name (default: all databases)'),
+        }),
+    },
+    async ({ databaseName }) => formatResult(await listBackups(databaseName))
 );
 
 // --- Start Server ---
