@@ -13,6 +13,7 @@ import { generateApiDocumentation } from './tools/apiDocumentationTools';
 import { backupDatabase, getBackupFileList, getBackupHeader, listBackups, restoreDatabase } from './tools/backupRestoreTools';
 import { getColumnDistribution } from './tools/columnTools';
 import { listConstraints } from './tools/constraintTools';
+import { getDatabaseSummary, listTablesAll, searchAcrossDatabases } from './tools/databaseManagementTools';
 import { validateDataIntegrity } from './tools/dataIntegrityTools';
 import { getDataProfile } from './tools/dataProfileTools';
 import { getTableDependencies } from './tools/dependencyTools';
@@ -529,6 +530,42 @@ server.registerTool(
         }),
     },
     async ({ databaseName }) => formatResult(await listBackups(databaseName))
+);
+
+// --- Database Management Tools ---
+
+server.registerTool(
+    'get_database_summary',
+    {
+        description: 'Get comprehensive summary of a database including statistics, size, schemas, and last backup',
+        inputSchema: z.object({
+            databaseName: z.string().describe('Name of the database'),
+        }),
+    },
+    async ({ databaseName }) => formatResult(await getDatabaseSummary(databaseName))
+);
+
+server.registerTool(
+    'list_tables_all',
+    {
+        description: 'List all tables across all databases or in a specific database',
+        inputSchema: z.object({
+            databaseFilter: z.string().optional().describe('Filter by database name (default: all databases)'),
+        }),
+    },
+    async ({ databaseFilter }) => formatResult(await listTablesAll(databaseFilter))
+);
+
+server.registerTool(
+    'search_across_databases',
+    {
+        description: 'Search for tables, columns, or procedures across all databases by keyword',
+        inputSchema: z.object({
+            keyword: z.string().describe('Search keyword'),
+            searchIn: z.array(z.enum(['tables', 'columns', 'procedures'])).optional().describe('Where to search (default: tables and columns)'),
+        }),
+    },
+    async ({ keyword, searchIn }) => formatResult(await searchAcrossDatabases(keyword, searchIn))
 );
 
 // --- Start Server ---

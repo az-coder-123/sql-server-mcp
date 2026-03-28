@@ -17,11 +17,18 @@ export function validateQuery(sqlQuery: string): SqlValidationResult {
         return { valid: false, error: 'Query cannot be empty.' };
     }
 
+    // Check for safe USE + SELECT pattern first (before other validations)
+    const useSelectPattern = /^\s*USE\s+\[?[\w.-]+\]?\s*;\s*(SELECT|WITH)\b/i;
+    const isUseSelectPattern = useSelectPattern.test(trimmed);
+
     // Block semicolons that could introduce multi-statement injection
+    // BUT allow safe pattern: USE [DatabaseName]; SELECT ...
     if (trimmed.includes(';')) {
         const withoutStrings = trimmed.replace(/'[^']*'/g, '');
         if (withoutStrings.includes(';')) {
-            return { valid: false, error: 'Multi-statement queries are not allowed. Remove semicolons (;) from your query.' };
+            if (!isUseSelectPattern) {
+                return { valid: false, error: 'Multi-statement queries are not allowed. Remove semicolons (;) from your query.' };
+            }
         }
     }
 
@@ -35,24 +42,41 @@ export function validateQuery(sqlQuery: string): SqlValidationResult {
         };
     }
 
-    // Try AST parsing for robust validation
-    try {
-        const ast = parser.astify(trimmed, { database: 'TransactSQL' });
-        const statements = Array.isArray(ast) ? ast : [ast];
-
-        if (statements.length > 1) {
-            return { valid: false, error: 'Multi-statement queries are not allowed.' };
-        }
-
-        const stmt = statements[0];
-        if (stmt.type !== 'select') {
-            return { valid: false, error: `Only SELECT queries are allowed. Found: ${stmt.type?.toUpperCase()}.` };
-        }
-    } catch {
-        // AST parser may fail on some valid T-SQL syntax (e.g. advanced CTEs, CROSS APPLY).
-        // Fall back to regex check: query must start with SELECT or WITH.
-        if (!/^\s*(SELECT|WITH)\b/i.test(trimmed)) {
+    // For USE + SELECT pattern, skip AST parsing and just validate the SELECT part
+    if (isUseSelectPattern) {
+        // Extract the SELECT part after the USE statement
+        const selectPart = trimmed.replace(/^\s*USE\s+\[?[\w.-]+\]?\s*;\s*/i, '');
+        // Validate that the SELECT part is safe
+        if (!/^\s*(SELECT|WITH)\b/i.test(selectPart)) {
             return { valid: false, error: 'Query must start with SELECT or WITH (CTE).' };
+        }
+        if (DESTRUCTIVE_KEYWORDS.test(selectPart.replace(/'[^']*'/g, ''))) {
+            const match = selectPart.replace(/'[^']*'/g, '').match(DESTRUCTIVE_KEYWORDS);
+            return {
+                valid: false,
+                error: `Destructive keyword "${match?.[1]?.toUpperCase()}" detected. Only SELECT queries are allowed.`,
+            };
+        }
+    } else {
+        // Try AST parsing for robust validation
+        try {
+            const ast = parser.astify(trimmed, { database: 'TransactSQL' });
+            const statements = Array.isArray(ast) ? ast : [ast];
+
+            if (statements.length > 1) {
+                return { valid: false, error: 'Multi-statement queries are not allowed.' };
+            }
+
+            const stmt = statements[0];
+            if (stmt.type !== 'select') {
+                return { valid: false, error: `Only SELECT queries are allowed. Found: ${stmt.type?.toUpperCase()}.` };
+            }
+        } catch {
+            // AST parser may fail on some valid T-SQL syntax (e.g. advanced CTEs, CROSS APPLY).
+            // Fall back to regex check: query must start with SELECT or WITH.
+            if (!/^\s*(SELECT|WITH)\b/i.test(trimmed)) {
+                return { valid: false, error: 'Query must start with SELECT or WITH (CTE).' };
+            }
         }
     }
 
