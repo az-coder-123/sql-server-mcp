@@ -13,6 +13,7 @@ import { generateApiDocumentation } from './tools/apiDocumentationTools';
 import { backupDatabase, createDatabase, getBackupFileList, getBackupHeader, listBackups, restoreDatabase } from './tools/backupRestoreTools';
 import { getColumnDistribution } from './tools/columnTools';
 import { listConstraints } from './tools/constraintTools';
+import { checkDatabaseConnections, disconnectDatabaseUsers, killDatabaseSessions } from './tools/databaseConnectionTools';
 import { getDatabaseSummary, listTablesAll, searchAcrossDatabases } from './tools/databaseManagementTools';
 import { validateDataIntegrity } from './tools/dataIntegrityTools';
 import { getDataProfile } from './tools/dataProfileTools';
@@ -495,10 +496,11 @@ server.registerTool(
             backupPath: z.string().describe('Full path to the backup file (e.g., /var/opt/mssql/backup/mydb.bak)'),
             fileMoves: z.record(z.string(), z.string()).optional().describe('Optional map of logical file names to new physical paths'),
             withReplace: z.boolean().optional().describe('Replace existing database if it exists (default: false)'),
+            autoDisconnect: z.boolean().optional().describe('Automatically disconnect users before restore (default: false)'),
         }),
     },
-    async ({ databaseName, backupPath, fileMoves, withReplace }) =>
-        formatResult(await restoreDatabase(databaseName, backupPath, fileMoves, withReplace))
+    async ({ databaseName, backupPath, fileMoves, withReplace, autoDisconnect }) =>
+        formatResult(await restoreDatabase(databaseName, backupPath, fileMoves, withReplace, autoDisconnect))
 );
 
 server.registerTool(
@@ -681,6 +683,45 @@ server.registerTool(
         }),
     },
     async ({ userName }) => formatResult(await auditUserPermissions(userName))
+);
+
+// --- Database Connection Tools ---
+
+server.registerTool(
+    'check_database_connections',
+    {
+        description: 'Check active connections to a database (useful before restore)',
+        inputSchema: z.object({
+            databaseName: z.string().optional().describe('Database name to check (default: all databases)'),
+        }),
+    },
+    async ({ databaseName }) => formatResult(await checkDatabaseConnections(databaseName))
+);
+
+server.registerTool(
+    'disconnect_database_users',
+    {
+        description: 'Disconnect all users from a database by setting access mode (useful before restore)',
+        inputSchema: z.object({
+            databaseName: z.string().describe('Database name to disconnect users from'),
+            mode: z.enum(['SINGLE_USER', 'RESTRICTED_USER', 'MULTI_USER']).optional().describe('Access mode (default: SINGLE_USER)'),
+            rollbackImmediate: z.boolean().optional().describe('Rollback active transactions immediately (default: true)'),
+        }),
+    },
+    async ({ databaseName, mode, rollbackImmediate }) =>
+        formatResult(await disconnectDatabaseUsers(databaseName, mode, rollbackImmediate))
+);
+
+server.registerTool(
+    'kill_database_sessions',
+    {
+        description: 'Kill specific sessions connected to a database',
+        inputSchema: z.object({
+            databaseName: z.string().describe('Database name'),
+            sessionIds: z.array(z.number()).optional().describe('Specific session IDs to kill (default: all sessions)'),
+        }),
+    },
+    async ({ databaseName, sessionIds }) => formatResult(await killDatabaseSessions(databaseName, sessionIds))
 );
 
 // --- Start Server ---

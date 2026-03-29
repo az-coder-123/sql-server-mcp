@@ -1,6 +1,7 @@
 import { getPool } from '../config/database';
 import { ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { disconnectDatabaseUsers } from './databaseConnectionTools';
 
 /**
  * Backup a SQL Server database to a .bak file
@@ -139,10 +140,20 @@ export async function restoreDatabase(
     databaseName: string,
     backupPath: string,
     fileMoves?: Record<string, string>,
-    withReplace: boolean = false
+    withReplace: boolean = false,
+    autoDisconnect: boolean = false
 ): Promise<ToolResult> {
     try {
         const pool = await getPool();
+
+        // Auto disconnect users if requested
+        if (autoDisconnect) {
+            const disconnectResult = await disconnectDatabaseUsers(databaseName, 'SINGLE_USER', true);
+            if (!disconnectResult.success) {
+                // Continue anyway - database might not exist yet
+                console.error(`Warning: Could not disconnect users from '${databaseName}': ${disconnectResult.error?.message}`);
+            }
+        }
 
         // Get file list from backup
         const fileListResult = await pool
@@ -187,6 +198,11 @@ export async function restoreDatabase(
         // Execute restore
         await pool.request().query(restoreCommand);
 
+        // Set back to MULTI_USER after restore
+        if (autoDisconnect) {
+            await pool.request().query(`ALTER DATABASE [${databaseName}] SET MULTI_USER`);
+        }
+
         return {
             success: true,
             data: {
@@ -196,6 +212,7 @@ export async function restoreDatabase(
                     logicalName: f.LogicalName,
                     type: f.Type === 'D' ? 'Data' : 'Log',
                 })),
+                autoDisconnect,
                 message: `Database '${databaseName}' restored successfully.`,
             },
         };
