@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 
+import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import dotenv from 'dotenv';
 import express from 'express';
 import { z } from 'zod';
@@ -44,6 +46,7 @@ import { getUserPermissions, listUsers } from './tools/userTools';
 import { auditUserPermissions, findUnusedStoredProcedures, listTriggers } from './tools/utilityTools';
 import { getViewDefinition } from './tools/viewTools';
 import { ToolResult } from './types';
+import { extractApiKey, formatHostForUrl, isValidApiKey } from './utils/httpAuth';
 
 dotenv.config();
 
@@ -61,6 +64,7 @@ function formatResult(result: ToolResult) {
 
 // --- Create MCP Server ---
 
+function createMcpServer(): McpServer {
 const server = new McpServer(
     {
         name: 'sql-server-mcp',
@@ -724,7 +728,48 @@ server.registerTool(
     async ({ databaseName, sessionIds }) => formatResult(await killDatabaseSessions(databaseName, sessionIds))
 );
 
+    return server;
+}
+
 // --- Start Server ---
+
+const transports = new Map<string, StreamableHTTPServerTransport>();
+
+function getSessionId(req: express.Request): string | undefined {
+    const header = req.headers['mcp-session-id'];
+    return typeof header === 'string' ? header : undefined;
+}
+
+function sendJsonRpcError(res: express.Response, status: number, code: number, message: string) {
+    res.status(status).json({
+        jsonrpc: '2.0',
+        error: { code, message },
+        id: null,
+    });
+}
+
+async function handleSessionRequest(req: express.Request, res: express.Response) {
+    const sessionId = getSessionId(req);
+    if (!sessionId) {
+        sendJsonRpcError(res, 400, -32000, 'Bad Request: Mcp-Session-Id header is required');
+        return;
+    }
+
+    const existing = transports.get(sessionId);
+    if (!existing) {
+        sendJsonRpcError(res, 404, -32001, 'Session not found');
+        return;
+    }
+
+    try {
+        await existing.handleRequest(req, res);
+    } catch (error) {
+        console.error(`Error handling MCP ${req.method} request:`, error);
+        if (!res.headersSent) {
+            sendJsonRpcError(res, 500, -32603, 'Internal server error');
+        }
+    }
+}
 
 async function main() {
     const transport = process.env.MCP_TRANSPORT || 'stdio';
@@ -732,40 +777,117 @@ async function main() {
     if (transport === 'http') {
         const app = express();
         const port = parseInt(process.env.MCP_HTTP_PORT || '3000', 10);
-        const httpTransport = new StreamableHTTPServerTransport({
-            sessionIdGenerator: () => crypto.randomUUID(),
-        });
+        const host = process.env.MCP_HTTP_HOST?.trim() || undefined;
+        const apiKey = process.env.MCP_API_KEY?.trim() || undefined;
+
+        if (apiKey) {
+            app.use('/mcp', (req, res, next) => {
+                const provided = extractApiKey(req.headers);
+                if (!isValidApiKey(provided, apiKey)) {
+                    res.setHeader('WWW-Authenticate', 'Bearer');
+                    sendJsonRpcError(res, 401, -32001, 'Unauthorized: Invalid or missing API key');
+                    return;
+                }
+                next();
+            });
+        }
 
         // Express body parser
         app.use(express.json());
-
-        // Handle all MCP requests
-        app.use('/mcp', async (req, res) => {
-            await httpTransport.handleRequest(req, res);
+        app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+            if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
+                sendJsonRpcError(res, 400, -32700, 'Parse error: Invalid JSON');
+                return;
+            }
+            next(err);
         });
 
-        await server.connect(httpTransport);
+        app.post('/mcp', async (req, res) => {
+            const sessionId = getSessionId(req);
+            try {
+                if (sessionId) {
+                    const existing = transports.get(sessionId);
+                    if (!existing) {
+                        sendJsonRpcError(res, 404, -32001, 'Session not found');
+                        return;
+                    }
+                    await existing.handleRequest(req, res, req.body);
+                    return;
+                }
 
-        app.listen(port, () => {
-            console.error(`MCP Server running on http://localhost:${port}/mcp`);
+                if (isInitializeRequest(req.body)) {
+                    const httpTransport = new StreamableHTTPServerTransport({
+                        sessionIdGenerator: () => randomUUID(),
+                        onsessioninitialized: (sid) => {
+                            transports.set(sid, httpTransport);
+                        },
+                    });
+
+                    httpTransport.onclose = () => {
+                        const sid = httpTransport.sessionId;
+                        if (sid) {
+                            transports.delete(sid);
+                        }
+                    };
+
+                    const sessionServer = createMcpServer();
+                    await sessionServer.connect(httpTransport);
+                    await httpTransport.handleRequest(req, res, req.body);
+                    return;
+                }
+
+                sendJsonRpcError(res, 400, -32000, 'Bad Request: No valid session ID provided');
+            } catch (error) {
+                console.error('Error handling MCP POST request:', error);
+                if (!res.headersSent) {
+                    sendJsonRpcError(res, 500, -32603, 'Internal server error');
+                }
+            }
         });
+
+        app.get('/mcp', handleSessionRequest);
+        app.delete('/mcp', handleSessionRequest);
+
+        const onListen = () => {
+            const displayHost = host ? formatHostForUrl(host) : 'localhost';
+            console.error(`MCP Server running on http://${displayHost}:${port}/mcp`);
+            console.error(
+                apiKey
+                    ? 'HTTP API key authentication: enabled'
+                    : 'HTTP API key authentication: disabled (set MCP_API_KEY to enable)'
+            );
+        };
+
+        if (host) {
+            app.listen(port, host, onListen);
+        } else {
+            app.listen(port, onListen);
+        }
     } else {
         // Default: stdio transport
+        const server = createMcpServer();
         const stdioTransport = new StdioServerTransport();
         await server.connect(stdioTransport);
         console.error('MCP Server running on stdio');
     }
 }
 
-process.on('SIGINT', async () => {
+async function shutdown() {
+    for (const [sid, transport] of transports.entries()) {
+        try {
+            await transport.close();
+        } catch (error) {
+            console.error(`Error closing transport for session ${sid}:`, error);
+        }
+    }
+    transports.clear();
     await closePool();
     process.exit(0);
-});
+}
 
-process.on('SIGTERM', async () => {
-    await closePool();
-    process.exit(0);
-});
+process.on('SIGINT', shutdown);
+
+process.on('SIGTERM', shutdown);
 
 main().catch((err) => {
     console.error('Fatal error starting MCP server:', err);
