@@ -27,7 +27,7 @@ export async function createEntityRelationshipDiagram(
             .request()
             .input('schema', schemaName)
             .query<{ exists: number }>(`
-            SELECT 1 AS exists
+            SELECT 1 AS [exists]
             FROM sys.schemas
             WHERE name = @schema
         `);

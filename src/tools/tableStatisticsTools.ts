@@ -33,7 +33,7 @@ export async function getTableStatistics(
             SELECT
                 s.name AS SchemaName,
                 t.name AS TableName,
-                SUM(p.rows) AS RowCount,
+                SUM(p.rows) AS [RowCount],
                 CAST(SUM(a.total_pages) * 8.0 / 1024.0 AS DECIMAL(10, 2)) AS DataSizeMB,
                 CAST(SUM(a.used_pages) * 8.0 / 1024.0 AS DECIMAL(10, 2)) AS IndexSizeMB,
                 CAST(SUM(a.total_pages) * 8.0 / 1024.0 AS DECIMAL(10, 2)) AS TotalSizeMB,

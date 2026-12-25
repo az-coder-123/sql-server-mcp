@@ -73,7 +73,7 @@ export async function generateSchemaDocumentation(
                     .input('table', tableName)
                     .query<{ column: string; type: string; max_length: number; is_nullable: number; default_value: string }>(`
                     SELECT
-                        c.name AS column,
+                        c.name AS [column],
                         UPPER(t.name) + 
                         CASE 
                             WHEN t.name IN ('varchar', 'char', 'nvarchar', 'nchar', 'binary', 'varbinary') THEN '(' + 
@@ -202,7 +202,7 @@ export async function generateSchemaDocumentation(
                     .input('schema', schemaName)
                     .input('table', tableName)
                     .query<{ rowCount: number }>(`
-                    SELECT SUM(p.rows) AS rowCount
+                    SELECT SUM(p.rows) AS [rowCount]
                     FROM sys.tables t
                     INNER JOIN sys.indexes i ON t.object_id = i.object_id
                     INNER JOIN sys.partitions p ON i.object_id = p.object_id AND i.index_id = p.index_id

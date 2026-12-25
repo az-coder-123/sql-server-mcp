@@ -33,7 +33,7 @@ export async function getDataProfile(
             .input('schema', schemaName)
             .input('table', tableName)
             .query<{ Exists: number }>(`
-            SELECT 1 AS Exists
+            SELECT 1 AS [Exists]
             FROM sys.tables t
             INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
             WHERE s.name = @schema AND t.name = @table
@@ -57,7 +57,7 @@ export async function getDataProfile(
             .input('table', tableName)
             .query<{ RowCount: number; DataSizeMB: number; CreatedAt: Date; LastModified: Date }>(`
             SELECT
-                SUM(p.rows) AS RowCount,
+                SUM(p.rows) AS [RowCount],
                 CAST(SUM(a.total_pages) * 8.0 / 1024.0 AS DECIMAL(10,2)) AS DataSizeMB,
                 MIN(STATS_DATE(s.create_date)) AS CreatedAt,
                 MAX(STATS_DATE(s.modify_date)) AS LastModified
