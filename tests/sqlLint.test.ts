@@ -62,4 +62,17 @@ describe('SQL in tool sources', () => {
         );
         expect(offenders).toEqual([]);
     });
+
+    it('never compares a bit flag with 0 or 1: mssql returns bit columns as booleans', () => {
+        const offenders = readdirSync(TOOLS_DIR)
+            .filter((f) => f.endsWith('.ts'))
+            .flatMap((file) =>
+                readFileSync(join(TOOLS_DIR, file), 'utf8')
+                    .split('\n')
+                    .map((text, i) => ({ text, line: i + 1 }))
+                    .filter(({ text }) => /\.(is_\w+|is[A-Z]\w*|has[A-Z_]\w*)\s*[!=]==?\s*[01]\b/.test(text))
+                    .map(({ line }) => `${file}:${line}`)
+            );
+        expect(offenders).toEqual([]);
+    });
 });
