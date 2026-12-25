@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -55,6 +57,14 @@ describe('MCP server (protocol level)', () => {
                 expect(a?.readOnlyHint, `${tool.name} should be read-only`).toBe(true);
             }
         }
+    });
+
+    it('documents exactly the registered tools in the README tool tables', () => {
+        const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+        const section = readme.slice(readme.indexOf('## Available Tools'), readme.indexOf('## Quick Start'));
+        const documented = new Set([...section.matchAll(/^\| `([a-z_]+)`/gm)].map((m) => m[1]));
+        expect([...documented].sort()).toEqual(tools.map((t) => t.name).sort());
+        expect(readme).toContain(`**${tools.length} built-in tools**`);
     });
 
     it('returns a protocol-level error for an unknown tool', async () => {

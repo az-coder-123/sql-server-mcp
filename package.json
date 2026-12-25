@@ -11,13 +11,24 @@
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "smoke:stdio": "node scripts/smoke-stdio.mjs"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/az-coder-123/sql-server-mcp.git"
   },
-  "keywords": ["mcp", "sql-server", "mssql", "ai", "copilot", "claude", "cursor", "cline"],
+  "keywords": [
+    "mcp",
+    "sql-server",
+    "mssql",
+    "ai",
+    "copilot",
+    "claude",
+    "cursor",
+    "cline"
+  ],
   "author": "",
   "license": "MIT",
   "type": "commonjs",
