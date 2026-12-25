@@ -16,3 +16,4 @@ Lessons about the T-SQL the tools send. Format: rule, case, check.
 - **Check:** for each new or changed query, confirm every column against the catalog view's documentation, and add
   a rule to `tests/sqlLint.test.ts` when a mistake can recur as a text pattern. Tests on a tool assert the SQL text
   for the fixed mistake, so they fail on the old query.
+- **Related:** general form in the shared rules, KB-024 (testing: a fake data layer never runs the query).
