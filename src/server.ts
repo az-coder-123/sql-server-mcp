@@ -359,7 +359,8 @@ export function createMcpServer(): McpServer {
         'validate_data_integrity',
         {
             annotations: annotationsFor('validate_data_integrity'),
-            description: 'Validate data integrity for a table (FK violations, duplicates, null violations)',
+            description:
+                'Validate data integrity for a table: orphan rows under untrusted or disabled foreign keys, fully duplicated rows, NULL counts in nullable columns',
             inputSchema: z.object({
                 tableName: z.string().describe('Name of the table'),
                 schema: z.string().optional().describe('Schema name (default: dbo)'),

@@ -77,7 +77,7 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 
 | Tool                      | Description                                                                      |
 | ------------------------- | -------------------------------------------------------------------------------- |
-| `validate_data_integrity` | Validate data integrity for a table (FK violations, duplicates, null violations) |
+| `validate_data_integrity` | Validate data integrity: orphan rows under untrusted or disabled foreign keys, fully duplicated rows, NULL counts in nullable columns |
 | `get_data_profile`        | Get comprehensive data profile for a table including quality metrics             |
 
 ### Documentation (3 tools)

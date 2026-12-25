@@ -55,4 +55,11 @@ describe('SQL in tool sources', () => {
         );
         expect(offenders).toEqual([]);
     });
+
+    it('never brackets a parameter name: [@column] is a literal identifier, not a bound value', () => {
+        const offenders = literals.flatMap(({ file, line, sql }) =>
+            [...sql.matchAll(/\[@\w+\]/g)].map((m) => `${file}:${line} ${m[0]}`)
+        );
+        expect(offenders).toEqual([]);
+    });
 });
