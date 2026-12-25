@@ -76,7 +76,7 @@ the user's explicit approval.
 | Docs-only exemption | None: docs follow mode B too | README is the user manual for tool safety and configuration | `core/git-integration.md` |
 | CI | None: the local gate in 1.6 is the evidence | No CI is configured; the gate needs no database | `core/verification.md` |
 | Intake confirmation | Wait for confirmation (default) | Core default | `core/workflow.md §1` |
-| Size limits | File < 250 lines, function ≤ 50 lines (default) | Core default | `core/code-standards.md` |
+| Size limits | File < 250 lines (checked by `tests/fileSize.test.ts`), function ≤ 50 lines (default) | Core default | `core/code-standards.md` |
 | Commit message language | English (mandatory) | Maintainer's decision; matches the history and outside contributors | `core/git-integration.md` |
 | Code comment language | English (mandatory): comments, JSDoc, log and error messages in code | Maintainer's decision; public repository with outside contributors | `core/code-standards.md` |
 | Project language | English only in every tracked file: code, comments, docs, test data, commits, PR text | Maintainer's decision; public repository | |
@@ -163,14 +163,16 @@ Docs entry points: `README.md` (users), `docs/README.md` (index).
 
 - `src/index.ts`: entry; loads env, picks transport (`MCP_TRANSPORT`), startup database check, shutdown.
 - `src/http.ts`: `resolveHttpConfig()` (env → settings, refuses unauthenticated public binds) and `createHttpApp()` (Host validation, API key, one transport + server per session, idle sweep).
-- `src/server.ts`: `createMcpServer()`; registers every tool with zod input schemas and annotations.
+- `src/server.ts`: `createMcpServer()`: server name, version, instructions; calls each `src/registry/<group>.ts`.
+- `src/registry/<group>.ts`: `register<Group>Tools(server)`: zod input schemas, annotations, handler call; `formatResult.ts` maps `ToolResult` to MCP content.
 - `src/toolAnnotations.ts`: which tools write or are destructive; others default to read-only.
-- `src/tools/<area>Tools.ts`: handlers; one async function per tool returning `ToolResult`.
+- `src/tools/<area>Tools.ts`: handlers; one async function per tool returning `ToolResult`. Helpers without a tool live beside them (`apiEndpoints.ts`, `tableDocumentation.ts`, `tableDefinition.ts`, `diagramGenerators.ts`, `dataQualityMetrics.ts`).
+- `src/types/<area>.ts`: shared types; import them from `src/types`.
 - `src/config/database.ts`: single `mssql` pool (`readOnlyIntent`), startup check, connection error hints.
 - `src/utils/`: `sqlValidator` (read-only query guard), `sqlQuote` (quoting), `errorMapper`, `httpAuth`, `serialize`, `diffMaps`.
 - mssql returns `bit` columns as booleans: never compare them with `0`/`1` (`tests/sqlLint.test.ts`). Identifiers cannot be bound: verify against the catalog, then `quoteIdentifier`; never write `[@param]`.
 - `src/cache/schemaCache.ts`: metadata cache (TTL `SCHEMA_CACHE_TTL_SECONDS`).
-- New tool: handler in `src/tools/`, registration in `src/server.ts`, annotation row if it writes, README row.
+- New tool: handler in `src/tools/`, registration in the matching `src/registry/<group>.ts`, annotation row if it writes, README row.
 
 ### Documentation map
 
@@ -186,7 +188,7 @@ Docs entry points: `README.md` (users), `docs/README.md` (index).
 |---|---|
 | Add ESLint enforcing core and stack code rules; then set "Lint on edit" | Separate change; needs rule tuning on existing code |
 | Remove the leaked `sa` password from git history and rotate it | Needs a force-push and the maintainer's decision |
-| Size limits: `src/server.ts` and several `src/tools/*.ts` exceed 250 lines | Split by tool area in its own refactor |
+| Function size: several tool handlers still exceed 50 lines (e.g. `getDataProfile`, `createEntityRelationshipDiagram`) | Split per handler when it is next changed; files are already within limits |
 
 ## Part 3 — Knowledge base and contextual workflows
 
