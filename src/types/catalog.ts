@@ -1,0 +1,141 @@
+/* Table, index, procedure, view, constraint, server and user metadata. */
+
+// Table Statistics
+export interface TableStatistics {
+    schema: string;
+    name: string;
+    rowCount: number;
+    dataSizeMB: number;
+    indexSizeMB: number;
+    totalSizeMB: number;
+    createdAt: Date | null;
+    lastModified: Date | null;
+}
+
+// Table Indexes
+export interface TableIndex {
+    name: string;
+    type: string;
+    isUnique: boolean;
+    isPrimaryKey: boolean;
+    columns: IndexColumn[];
+    filterDefinition: string | null;
+}
+
+export interface IndexColumn {
+    name: string;
+    isDescending: boolean;
+    isIncluded: boolean;
+}
+
+// Stored Procedures
+export interface StoredProcedure {
+    schema: string;
+    name: string;
+    type: string;
+    createdAt: Date;
+    lastModified: Date;
+    parameters: ProcedureParameter[];
+}
+
+export interface ProcedureParameter {
+    name: string;
+    dataType: string;
+    maxLength: number | null;
+    isOutput: boolean;
+    hasDefaultValue: boolean;
+}
+
+// Table Analysis
+export interface TableAnalysis {
+    schema: string;
+    name: string;
+    rowCount: number;
+    columnAnalysis: ColumnAnalysis[];
+}
+
+export interface ColumnAnalysis {
+    name: string;
+    dataType: string;
+    nullCount: number;
+    nullPercentage: number;
+    distinctCount: number;
+    topValues: ValueCount[];
+}
+
+export interface ValueCount {
+    value: string;
+    count: number;
+}
+
+// Export Result
+export interface ExportResult {
+    schema: string;
+    table: string;
+    format: 'json' | 'csv';
+    rowCount: number;
+    data: string;
+}
+
+// View Definition
+export interface ViewDefinition {
+    schema: string;
+    name: string;
+    definition: string;
+    referencedTables: ReferencedTable[];
+}
+
+export interface ReferencedTable {
+    schema: string;
+    name: string;
+}
+
+// Constraints
+export interface TableConstraint {
+    schema: string;
+    tableName: string;
+    constraintName: string;
+    constraintType: string;
+    columns: string[];
+    definition: string | null;
+}
+
+// Server Information
+export interface ServerInfo {
+    version: string;
+    edition: string;
+    serverName: string;
+    currentDatabase: string;
+    uptime: number | null;
+    collation: string;
+}
+
+// Stored Procedure Definition
+export interface ProcedureDefinition {
+    schema: string;
+    name: string;
+    type: string;
+    definition: string;
+    parameters: ProcedureParameter[];
+}
+
+// Database Users
+export interface DatabaseUser {
+    name: string;
+    type: string;
+    defaultSchema: string;
+    authenticationType: string;
+    loginName: string | null;
+    roles: string[];
+}
+
+// User Permissions
+export interface UserPermission {
+    objectType: string;
+    objectName: string;
+    schema: string;
+    permissionName: string;
+    state: string;
+    grantOption: boolean;
+    columnName: string | null;
+}
