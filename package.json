@@ -19,7 +19,7 @@
   },
   "keywords": ["mcp", "sql-server", "mssql", "ai", "copilot", "claude", "cursor", "cline"],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "commonjs",
   "bugs": {
     "url": "https://github.com/az-coder-123/sql-server-mcp/issues"

@@ -15,7 +15,7 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 
 ## Features
 
-- **29 built-in tools** for comprehensive database analysis and management
+- **49 built-in tools** for comprehensive database analysis and management
 - **Read-only by design** — uses `db_datareader` role, blocks all destructive SQL
 - **SQL injection protection** — AST-based query validation + keyword blocklist
 - **Automatic row limits** — prevents memory overflow with smart `TOP N` injection
@@ -115,6 +115,48 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 | `execute_read_query` | Execute a validated read-only SELECT query   |
 | `export_table_data`  | Export table data to JSON or CSV format      |
 | `clear_cache`        | Clear the metadata cache to force fresh data |
+
+### Database Management (3 tools)
+
+| Tool                      | Description |
+| ------------------------- | ----------- |
+| `get_database_summary`    | Get comprehensive summary of a database including statistics, size, schemas, and last backup |
+| `list_tables_all`         | List all tables across all databases or in a specific database |
+| `search_across_databases` | Search for tables, columns, or procedures across all databases by keyword |
+
+### Performance & Design Analysis (5 tools)
+
+| Tool                           | Description |
+| ------------------------------ | ----------- |
+| `suggest_index_optimizations`  | Analyze and suggest index improvements including missing, unused, and fragmented indexes |
+| `analyze_query_performance`    | Analyze query performance using execution statistics DMVs to find slow queries and bottlenecks |
+| `detect_circular_dependencies` | Detect circular dependencies in foreign key relationships |
+| `analyze_normalization_level`  | Analyze normalization level of tables using heuristic approach (1NF, 2NF, 3NF detection) |
+| `analyze_schema_change_impact` | Analyze impact of schema changes by finding all dependent objects |
+
+### Utilities (3 tools)
+
+| Tool                            | Description |
+| ------------------------------- | ----------- |
+| `find_unused_stored_procedures` | Find stored procedures that are not executed recently or never executed |
+| `list_triggers`                 | List all triggers in the database with details and dependencies |
+| `audit_user_permissions`        | Audit user permissions for security analysis and compliance |
+
+### Backup, Restore & Administration (9 tools) ⚠️
+
+Tools marked **(writes)** change server state, need elevated permissions and carry `readOnlyHint: false` (see [Security](#security)).
+
+| Tool                         | Description |
+| ---------------------------- | ----------- |
+| `list_backups`               | List recent backup history from msdb, optionally filtered by database name |
+| `get_backup_header`          | Get backup metadata and header information from a .bak file |
+| `get_backup_file_list`       | Get the list of data and log files contained in a backup file |
+| `check_database_connections` | Check active connections to a database (useful before restore) |
+| `backup_database`            | Backup a SQL Server database to a .bak file with optional compression **(writes)** |
+| `restore_database`           | Restore a SQL Server database from a .bak file **(writes)** |
+| `create_database`            | Create a new SQL Server database with specified options **(writes)** |
+| `disconnect_database_users`  | Disconnect all users from a database by setting access mode (useful before restore) **(writes)** |
+| `kill_database_sessions`     | Kill specific sessions connected to a database **(writes)** |
 
 ---
 
