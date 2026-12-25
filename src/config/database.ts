@@ -1,34 +1,72 @@
+import dns from 'node:dns';
 import dotenv from 'dotenv';
 import sql from 'mssql';
 
+dns.setDefaultResultOrder('ipv4first');
 dotenv.config();
 
-const dbConfig: sql.config = {
-    server: process.env.DB_HOST || 'localhost',
-    port: parseInt(process.env.DB_PORT || '1433', 10),
-    database: process.env.DB_NAME || 'master',
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    options: {
-        encrypt: process.env.DB_ENCRYPT === 'true',
-        trustServerCertificate: process.env.DB_TRUST_SERVER_CERT === 'true',
-        readOnlyIntent: true,
-    },
-    requestTimeout: parseInt(process.env.QUERY_TIMEOUT_MS || '30000', 10),
-    connectionTimeout: 15000,
-    pool: {
-        min: 2,
-        max: 10,
-        idleTimeoutMillis: 30000,
-        acquireTimeoutMillis: 15000,
-    },
-};
+export interface DatabaseTargetInfo {
+    server: string;
+    port: number;
+    database: string;
+}
+
+interface SqlConnectionErrorLike {
+    number?: number;
+    code?: string | number;
+    message?: string;
+    originalError?: {
+        code?: string | number;
+        message?: string;
+        info?: {
+            number?: number;
+        };
+    };
+}
+
+export function getDatabaseTargetInfo(env: NodeJS.ProcessEnv = process.env): DatabaseTargetInfo {
+    return {
+        server: env.DB_HOST || 'localhost',
+        port: parseInt(env.DB_PORT || '1433', 10),
+        database: env.DB_NAME || 'master',
+    };
+}
+
+export function buildDbConfig(env: NodeJS.ProcessEnv = process.env): sql.config {
+    const target = getDatabaseTargetInfo(env);
+    return {
+        server: target.server,
+        port: target.port,
+        database: target.database,
+        user: env.DB_USER,
+        password: env.DB_PASSWORD,
+        options: {
+            encrypt: env.DB_ENCRYPT === 'true',
+            trustServerCertificate: env.DB_TRUST_SERVER_CERT === 'true',
+            readOnlyIntent: true,
+        },
+        requestTimeout: parseInt(env.QUERY_TIMEOUT_MS || '30000', 10),
+        connectionTimeout: parseInt(env.DB_CONNECTION_TIMEOUT_MS || '15000', 10),
+        pool: {
+            min: 2,
+            max: 10,
+            idleTimeoutMillis: 30000,
+            acquireTimeoutMillis: 15000,
+        },
+    };
+}
 
 let pool: sql.ConnectionPool | null = null;
 
 export async function getPool(): Promise<sql.ConnectionPool> {
     if (!pool) {
-        pool = await new sql.ConnectionPool(dbConfig).connect();
+        const newPool = new sql.ConnectionPool(buildDbConfig());
+        try {
+            pool = await newPool.connect();
+        } catch (err) {
+            await newPool.close().catch(() => {});
+            throw err;
+        }
     }
     return pool;
 }
@@ -38,6 +76,51 @@ export async function closePool(): Promise<void> {
         await pool.close();
         pool = null;
     }
+}
+
+export async function verifyDatabaseConnection(): Promise<DatabaseTargetInfo> {
+    const target = getDatabaseTargetInfo();
+    try {
+        const activePool = await getPool();
+        await activePool.request().query('SELECT 1 AS connection_check');
+        return target;
+    } catch (err) {
+        await closePool().catch(() => {});
+        throw err;
+    }
+}
+
+export function formatDatabaseConnectionError(
+    err: unknown,
+    target: DatabaseTargetInfo = getDatabaseTargetInfo()
+): string {
+    const sqlErr = typeof err === 'object' && err !== null ? (err as SqlConnectionErrorLike) : {};
+    const number = sqlErr.number ?? sqlErr.originalError?.info?.number;
+    const rawCode = number ?? sqlErr.code ?? sqlErr.originalError?.code;
+    const code = rawCode !== undefined && rawCode !== '' ? String(rawCode) : '';
+    const message = sqlErr.message || sqlErr.originalError?.message || String(err);
+
+    let hint: string;
+    if (number === 18456 || rawCode === 'ELOGIN') {
+        hint = 'Check DB_USER and DB_PASSWORD environment variables.';
+    } else if (number === 4060) {
+        hint = 'Check DB_NAME and ensure the login has access to that database.';
+    } else if (/self-signed|certificate|tls|ssl/i.test(message)) {
+        hint = 'Check DB_ENCRYPT and DB_TRUST_SERVER_CERT environment variables.';
+    } else if (
+        rawCode === 'ESOCKET' ||
+        rawCode === 'ETIMEOUT' ||
+        rawCode === 'ECONNREFUSED' ||
+        rawCode === 'ENOTFOUND' ||
+        /connect|timeout|socket|getaddrinfo/i.test(message)
+    ) {
+        hint = 'Check DB_HOST, DB_PORT, network reachability, and firewall rules.';
+    } else {
+        hint =
+            'Check SQL Server connection environment variables (DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD, DB_ENCRYPT, DB_TRUST_SERVER_CERT).';
+    }
+
+    return `Failed to connect to SQL Server (${target.server}:${target.port}/${target.database})${code ? ` [${code}]` : ''}: ${message}\nHint: ${hint}`;
 }
 
 export function getConfig() {

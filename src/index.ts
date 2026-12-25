@@ -10,7 +10,11 @@ import express from 'express';
 import { z } from 'zod';
 
 import { invalidateCache } from './cache/schemaCache';
-import { closePool } from './config/database';
+import {
+    closePool,
+    formatDatabaseConnectionError,
+    verifyDatabaseConnection,
+} from './config/database';
 import { generateApiDocumentation } from './tools/apiDocumentationTools';
 import { backupDatabase, createDatabase, getBackupFileList, getBackupHeader, listBackups, restoreDatabase } from './tools/backupRestoreTools';
 import { getColumnDistribution } from './tools/columnTools';
@@ -772,6 +776,18 @@ async function handleSessionRequest(req: express.Request, res: express.Response)
 }
 
 async function main() {
+    try {
+        const dbTarget = await verifyDatabaseConnection();
+        console.error(
+            `Connected to SQL Server (${dbTarget.server}:${dbTarget.port}/${dbTarget.database})`
+        );
+    } catch (err) {
+        console.error(formatDatabaseConnectionError(err));
+        console.error('Stopping MCP server because the database connection failed.');
+        await closePool().catch(() => {});
+        process.exit(1);
+    }
+
     const transport = process.env.MCP_TRANSPORT || 'stdio';
 
     if (transport === 'http') {
