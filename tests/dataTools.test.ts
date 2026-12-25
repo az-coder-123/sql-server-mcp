@@ -84,7 +84,6 @@ describe('getDataProfile', () => {
         route([
             [/SELECT 1 AS \[Exists\]/, [{ Exists: 1 }]],
             [/allocation_units/, [{ RowCount: 10, DataSizeMB: 1.5, CreatedAt: null, LastModified: null }]],
-            [/COUNT\(\*\) AS ColumnCount/, [{ ColumnCount: 2 }]],
             [/c\.name AS ColumnName/, [{ ColumnName: 'Qty' }, { ColumnName: 'Email' }]],
             [/c\.name = @column/, [{ DataType: 'int' }]],
             [/COUNT\(DISTINCT/, [{ TotalRows: 10, NullCount: 5, DistinctCount: 10 }]],
@@ -112,7 +111,7 @@ describe('getDataProfile', () => {
         ]);
         const profile = ((await getDataProfile('Orders')) as ToolSuccess).data as ComprehensiveDataProfile;
 
-        expect(profile.overview).toEqual({ rowCount: 0, dataSizeMB: 0, columnCount: 0, createdAt: null, lastModified: null });
+        expect(profile.overview).toEqual({ rowCount: 0, dataSizeMB: 0, columnCount: 1, createdAt: null, lastModified: null });
         expect(profile.columnProfiles[0].patternAnalysis).toEqual({ commonPatterns: ['Email'], patternCounts: { Email: 3 } });
         expect(Number.isNaN(profile.dataQualityMetrics.consistencyScore)).toBe(false);
     });

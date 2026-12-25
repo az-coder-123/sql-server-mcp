@@ -1,4 +1,3 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import { generateApiDocumentation } from '../tools/apiDocumentationTools';
@@ -6,15 +5,14 @@ import { createEntityRelationshipDiagram } from '../tools/diagramTools';
 import { generateSchemaDocumentation } from '../tools/documentationTools';
 import { createMigrationScripts } from '../tools/migrationTools';
 import { compareSchemas } from '../tools/schemaComparisonTools';
-import { annotationsFor } from '../toolAnnotations';
 import { formatResult } from './formatResult';
+import { tool, ToolDefinition } from './tool';
 
 /** Documentation, diagrams, migrations and schema comparison. */
-export function registerDocumentationTools(server: McpServer): void {
-    server.registerTool(
+export const documentationTools: ToolDefinition[] = [
+    tool(
         'generate_schema_documentation',
         {
-            annotations: annotationsFor('generate_schema_documentation'),
             description: 'Generate comprehensive schema documentation with tables, views, columns, and relationships',
             inputSchema: z.object({
                 schema: z.string().optional().describe('Schema name to document (default: all schemas)'),
@@ -23,12 +21,11 @@ export function registerDocumentationTools(server: McpServer): void {
         },
         async ({ schema, includeViews }) =>
             formatResult(await generateSchemaDocumentation(schema, includeViews))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'create_entity_relationship_diagram',
         {
-            annotations: annotationsFor('create_entity_relationship_diagram'),
             description: 'Create entity relationship diagram in Mermaid, PlantUML, or DOT format',
             inputSchema: z.object({
                 schema: z.string().describe('Schema name to diagram'),
@@ -38,12 +35,11 @@ export function registerDocumentationTools(server: McpServer): void {
         },
         async ({ schema, format, includeViews }) =>
             formatResult(await createEntityRelationshipDiagram(schema, format, includeViews))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'generate_api_documentation',
         {
-            annotations: annotationsFor('generate_api_documentation'),
             description: 'Generate REST API documentation from database schema with inferred endpoints and schemas',
             inputSchema: z.object({
                 schema: z.string().optional().describe('Schema name to document (default: dbo)'),
@@ -53,12 +49,11 @@ export function registerDocumentationTools(server: McpServer): void {
         },
         async ({ schema, baseUrl, includeProcedures }) =>
             formatResult(await generateApiDocumentation(schema, baseUrl, includeProcedures))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'create_migration_scripts',
         {
-            annotations: annotationsFor('create_migration_scripts'),
             description: 'Generate migration scripts for schema changes with up/down migrations',
             inputSchema: z.object({
                 changes: z.array(z.object({
@@ -95,12 +90,11 @@ export function registerDocumentationTools(server: McpServer): void {
             }),
         },
         async ({ changes, schema }) => formatResult(await createMigrationScripts(changes, schema))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'compare_schemas',
         {
-            annotations: annotationsFor('compare_schemas'),
             description: 'Compare two schemas to identify differences in tables, views, and procedures',
             inputSchema: z.object({
                 sourceSchema: z.string().optional().describe('Source schema name (default: dbo)'),
@@ -110,5 +104,5 @@ export function registerDocumentationTools(server: McpServer): void {
         },
         async ({ sourceSchema, targetSchema, targetDatabase }) =>
             formatResult(await compareSchemas(sourceSchema, targetSchema, targetDatabase))
-    );
-}
+    ),
+];

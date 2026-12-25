@@ -59,7 +59,8 @@ export interface ColumnAnalysis {
     dataType: string;
     nullCount: number;
     nullPercentage: number;
-    distinctCount: number;
+    /** Null for types that cannot be compared (text, ntext, image, xml, spatial). */
+    distinctCount: number | null;
     topValues: ValueCount[];
 }
 

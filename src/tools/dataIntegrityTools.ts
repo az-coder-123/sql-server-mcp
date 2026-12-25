@@ -3,6 +3,7 @@ import { DataIntegrityReport, DuplicateIssue, ForeignKeyViolation, NullViolation
 import { mapSqlError } from '../utils/errorMapper';
 import { quoteIdentifier } from '../utils/sqlQuote';
 import { quoteTableName } from './columnTools';
+import { toolError } from '../utils/toolResult';
 
 type Pool = Awaited<ReturnType<typeof getPool>>;
 
@@ -25,26 +26,27 @@ interface ForeignKeyColumn {
 /** Types that GROUP BY cannot compare, or that are unique by construction. */
 const NOT_GROUPABLE = new Set(['text', 'ntext', 'image', 'xml', 'geography', 'geometry', 'timestamp']);
 
+const FK_SQL = `
+    SELECT
+        fk.name AS ConstraintName,
+        pc.name AS ParentColumn,
+        OBJECT_SCHEMA_NAME(fk.referenced_object_id) AS ReferencedSchema,
+        OBJECT_NAME(fk.referenced_object_id) AS ReferencedTable,
+        rc.name AS ReferencedColumn
+    FROM sys.foreign_keys fk
+    INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
+    INNER JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
+    INNER JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+    WHERE fk.parent_object_id = OBJECT_ID(@objectName)
+        AND (fk.is_disabled = 1 OR fk.is_not_trusted = 1)
+    ORDER BY fk.name, fkc.constraint_column_id`;
+
 /**
  * Orphan rows can exist only when a foreign key is disabled or was added WITH NOCHECK;
  * the engine guarantees none for trusted keys, so only those keys are scanned.
  */
 async function findForeignKeyViolations(pool: Pool, table: string): Promise<ForeignKeyViolation[]> {
-    const fkResult = await pool.request().input('objectName', table).query<ForeignKeyColumn>(`
-        SELECT
-            fk.name AS ConstraintName,
-            pc.name AS ParentColumn,
-            OBJECT_SCHEMA_NAME(fk.referenced_object_id) AS ReferencedSchema,
-            OBJECT_NAME(fk.referenced_object_id) AS ReferencedTable,
-            rc.name AS ReferencedColumn
-        FROM sys.foreign_keys fk
-        INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
-        INNER JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
-        INNER JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
-        WHERE fk.parent_object_id = OBJECT_ID(@objectName)
-            AND (fk.is_disabled = 1 OR fk.is_not_trusted = 1)
-        ORDER BY fk.name, fkc.constraint_column_id
-    `);
+    const fkResult = await pool.request().input('objectName', table).query<ForeignKeyColumn>(FK_SQL);
 
     const byConstraint = new Map<string, ForeignKeyColumn[]>();
     for (const row of fkResult.recordset) {
@@ -136,6 +138,26 @@ async function readColumns(pool: Pool, objectName: string): Promise<ColumnInfo[]
     return result.recordset;
 }
 
+function integrityRecommendations(
+    foreignKeyViolations: unknown[],
+    duplicateRecords: { duplicateCount: number }[],
+    nullViolations: unknown[]
+): string[] {
+    const recommendations: string[] = [];
+    if (foreignKeyViolations.length > 0) {
+        recommendations.push(
+            `Found orphan rows under ${foreignKeyViolations.length} untrusted or disabled foreign key(s). Fix the rows, then re-enable with ALTER TABLE ... WITH CHECK CHECK CONSTRAINT.`
+        );
+    }
+    if (duplicateRecords.length > 0) {
+        recommendations.push(`Found ${duplicateRecords[0].duplicateCount} fully duplicated row(s). Consider a primary key or unique constraint.`);
+    }
+    if (nullViolations.length > 0) {
+        recommendations.push(`${nullViolations.length} nullable column(s) contain NULLs. Review whether they should be NOT NULL.`);
+    }
+    return recommendations.length > 0 ? recommendations : ['No data integrity issues detected.'];
+}
+
 /**
  * Validate data integrity for a table: orphans under untrusted or disabled foreign keys,
  * fully duplicated rows, and NULLs in nullable columns.
@@ -152,42 +174,13 @@ export async function validateDataIntegrity(
         const pool = await getPool();
         const table = quoteTableName(schemaName, tableName);
         const columns = await readColumns(pool, table);
-
         if (columns.length === 0) {
-            return {
-                success: false,
-                error: {
-                    errorCode: 'TABLE_NOT_FOUND',
-                    message: `Table "${schemaName}.${tableName}" not found.`,
-                    suggestion: 'Use the "list_tables" tool to see available tables.',
-                },
-            };
+            return toolError('TABLE_NOT_FOUND', `Table "${schemaName}.${tableName}" not found.`, 'Use the "list_tables" tool to see available tables.');
         }
 
         const foreignKeyViolations = checkFK ? await findForeignKeyViolations(pool, table) : [];
         const duplicateRecords = checkDuplicates ? await findDuplicateRows(pool, table, columns) : [];
         const nullViolations = checkNulls ? await findNullColumns(pool, table, columns) : [];
-
-        const recommendations: string[] = [];
-        if (foreignKeyViolations.length > 0) {
-            recommendations.push(
-                `Found orphan rows under ${foreignKeyViolations.length} untrusted or disabled foreign key(s). Fix the rows, then re-enable with ALTER TABLE ... WITH CHECK CHECK CONSTRAINT.`
-            );
-        }
-        if (duplicateRecords.length > 0) {
-            recommendations.push(
-                `Found ${duplicateRecords[0].duplicateCount} fully duplicated row(s). Consider a primary key or unique constraint.`
-            );
-        }
-        if (nullViolations.length > 0) {
-            recommendations.push(
-                `${nullViolations.length} nullable column(s) contain NULLs. Review whether they should be NOT NULL.`
-            );
-        }
-        if (recommendations.length === 0) {
-            recommendations.push('No data integrity issues detected.');
-        }
-
         const issues = foreignKeyViolations.length + duplicateRecords.length + nullViolations.length;
         const report: DataIntegrityReport = {
             schema: schemaName,
@@ -196,7 +189,7 @@ export async function validateDataIntegrity(
             foreignKeyViolations,
             duplicateRecords,
             nullViolations,
-            recommendations,
+            recommendations: integrityRecommendations(foreignKeyViolations, duplicateRecords, nullViolations),
         };
         return { success: true, data: report };
     } catch (err) {

@@ -36,7 +36,7 @@ over stdio or Streamable HTTP.
 | `get_table_relationships` | Get foreign key mappings for a table (guides JOINs)       |
 | `search_tables`           | Search tables/columns/descriptions by keyword             |
 | `get_view_definition`     | Get SQL definition of a view along with referenced tables |
-| `list_constraints`        | List all constraints (PK, FK, Unique, Check) for a table  |
+| `list_constraints`        | List all constraints (PK, FK, Unique, Check, Default) for a table |
 
 ### Data Analysis
 
@@ -89,7 +89,7 @@ over stdio or Streamable HTTP.
 | Tool                   | Description                                  |
 | ---------------------- | -------------------------------------------- |
 | `list_users`           | List all database users and their roles      |
-| `get_user_permissions` | Get detailed permissions for a specific user |
+| `get_user_permissions` | Get the permissions granted or denied to a user directly (not through roles) |
 
 ### Data Export & Query
 
@@ -113,7 +113,7 @@ over stdio or Streamable HTTP.
 | ------------------------------ | ----------- |
 | `suggest_index_optimizations`  | Analyze and suggest index improvements including missing, unused, and fragmented indexes |
 | `analyze_query_performance`    | Analyze query performance using execution statistics DMVs to find slow queries and bottlenecks |
-| `detect_circular_dependencies` | Detect circular dependencies in foreign key relationships |
+| `detect_circular_dependencies` | Detect foreign key cycles: the tables of each cycle and the keys between them |
 | `analyze_normalization_level`  | Analyze normalization level of tables using heuristic approach (1NF, 2NF, 3NF detection) |
 | `analyze_schema_change_impact` | Analyze impact of schema changes by finding all dependent objects |
 

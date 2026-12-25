@@ -163,6 +163,43 @@ async function compareTable(pool: Pool, source: Side, target: Side, tableName: s
 
 const count = (changes: { changeType: ChangeType }[], type: ChangeType) => changes.filter((c) => c.changeType === type).length;
 
+function summarize(tableChanges: TableChange[], viewChanges: ViewChange[], procedureChanges: ProcedureChange[]): ComparisonSummary {
+    return {
+        tablesAdded: count(tableChanges, 'added'),
+        tablesModified: count(tableChanges, 'modified'),
+        tablesRemoved: count(tableChanges, 'removed'),
+        viewsAdded: count(viewChanges, 'added'),
+        viewsModified: count(viewChanges, 'modified'),
+        viewsRemoved: count(viewChanges, 'removed'),
+        proceduresAdded: count(procedureChanges, 'added'),
+        proceduresModified: count(procedureChanges, 'modified'),
+        proceduresRemoved: count(procedureChanges, 'removed'),
+    };
+}
+
+/** Tables only on one side, then tables on both sides that differ. */
+async function compareTables(pool: Pool, source: Side, target: Side): Promise<TableChange[]> {
+    const [srcTables, tgtTables] = await Promise.all([readTables(pool, source), readTables(pool, target)]);
+    const changes: TableChange[] = diffMaps(srcTables, tgtTables).map((c) => ({
+        tableName: c.name,
+        changeType: c.changeType,
+        columnChanges: [],
+        indexChanges: [],
+        constraintChanges: [],
+    }));
+    for (const tableName of srcTables.keys()) {
+        if (tgtTables.has(tableName)) {
+            const change = await compareTable(pool, source, target, tableName);
+            if (change) changes.push(change);
+        }
+    }
+    return changes;
+}
+
+async function compareModules(pool: Pool, source: Side, target: Side, kind: 'views' | 'procedures') {
+    return diffMaps(await readModules(pool, source, kind), await readModules(pool, target, kind));
+}
+
 /**
  * Compare two schemas (or the same schema in another database) to identify differences.
  * "added" means present only in the target, "removed" present only in the source.
@@ -182,43 +219,24 @@ export async function compareSchemas(
             schema: targetSchema || 'dbo',
             sys: targetDatabase ? `${quoteIdentifier(targetDatabase)}.sys` : 'sys',
         };
-
-        const [srcTables, tgtTables] = await Promise.all([readTables(pool, source), readTables(pool, target)]);
-        const tableChanges: TableChange[] = [];
-        for (const change of diffMaps(srcTables, tgtTables)) {
-            tableChanges.push({ tableName: change.name, changeType: change.changeType, columnChanges: [], indexChanges: [], constraintChanges: [] });
-        }
-        for (const tableName of srcTables.keys()) {
-            if (tgtTables.has(tableName)) {
-                const change = await compareTable(pool, source, target, tableName);
-                if (change) {
-                    tableChanges.push(change);
-                }
-            }
-        }
-
-        const views = diffMaps(await readModules(pool, source, 'views'), await readModules(pool, target, 'views'));
-        const procs = diffMaps(await readModules(pool, source, 'procedures'), await readModules(pool, target, 'procedures'));
-        const viewChanges: ViewChange[] = views.map((c) => ({ viewName: c.name, changeType: c.changeType, oldDefinition: c.oldValue, newDefinition: c.newValue }));
-        const procedureChanges: ProcedureChange[] = procs.map((c) => ({ procedureName: c.name, changeType: c.changeType, oldDefinition: c.oldValue, newDefinition: c.newValue }));
-
-        const summary: ComparisonSummary = {
-            tablesAdded: count(tableChanges, 'added'),
-            tablesModified: count(tableChanges, 'modified'),
-            tablesRemoved: count(tableChanges, 'removed'),
-            viewsAdded: count(viewChanges, 'added'),
-            viewsModified: count(viewChanges, 'modified'),
-            viewsRemoved: count(viewChanges, 'removed'),
-            proceduresAdded: count(procedureChanges, 'added'),
-            proceduresModified: count(procedureChanges, 'modified'),
-            proceduresRemoved: count(procedureChanges, 'removed'),
-        };
-
+        const tableChanges = await compareTables(pool, source, target);
+        const viewChanges: ViewChange[] = (await compareModules(pool, source, target, 'views')).map((c) => ({
+            viewName: c.name,
+            changeType: c.changeType,
+            oldDefinition: c.oldValue,
+            newDefinition: c.newValue,
+        }));
+        const procedureChanges: ProcedureChange[] = (await compareModules(pool, source, target, 'procedures')).map((c) => ({
+            procedureName: c.name,
+            changeType: c.changeType,
+            oldDefinition: c.oldValue,
+            newDefinition: c.newValue,
+        }));
         const comparison: SchemaComparison = {
             sourceSchema: source.schema,
             targetSchema: target.schema,
             comparisonDate: new Date(),
-            summary,
+            summary: summarize(tableChanges, viewChanges, procedureChanges),
             tableChanges,
             viewChanges,
             procedureChanges,

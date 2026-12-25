@@ -48,7 +48,8 @@ function toResult(response: Exclude<Response, Error>) {
     if (Array.isArray(response)) {
         return { recordset: response, recordsets: [response], rowsAffected: [response.length] };
     }
-    return { recordsets: [response.recordset], rowsAffected: [response.recordset.length], ...response };
+    // A batch that returns no result set (e.g. EXEC skipped by IF) leaves recordset undefined.
+    return { recordsets: [response.recordset], rowsAffected: [response.recordset?.length ?? 0], ...response };
 }
 
 const pool = {

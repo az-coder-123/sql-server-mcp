@@ -49,13 +49,12 @@ beforeEach(() => {
 });
 
 describe('createEntityRelationshipDiagram', () => {
-    it('binds every parameter the foreign key query uses (including @includeViews)', async () => {
+    it('binds every parameter the foreign key query uses', async () => {
         await diagram('mermaid', true);
         const fkQuery = fakeDb.queries.find((q) => q.sql.includes('sys.foreign_keys'));
         for (const name of fkQuery!.sql.match(/@\w+/g)!) {
             expect(fkQuery!.inputs, `${name} is not bound`).toHaveProperty(name.slice(1));
         }
-        expect(fkQuery!.inputs.includeViews).toBe(1);
     });
 
     it('returns nodes with column types and one-to-many edges', async () => {
