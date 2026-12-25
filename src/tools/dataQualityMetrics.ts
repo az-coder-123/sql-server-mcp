@@ -1,95 +1,65 @@
 import { DataQualityMetrics, DetailedColumnProfile } from '../types';
 
+const average = (scores: number[]) => (scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : 100);
+
+/** Share of non-NULL values across all columns. */
+function completeness(profiles: DetailedColumnProfile[]): number {
+    const total = profiles.reduce((sum, p) => sum + p.totalRows, 0);
+    const nulls = profiles.reduce((sum, p) => sum + p.nullCount, 0);
+    return total > 0 ? ((total - nulls) / total) * 100 : 100;
+}
+
+/** Per column: many distinct values score high, many duplicates score low. */
+function consistency(profiles: DetailedColumnProfile[]): number {
+    return average(
+        profiles.map((p) => {
+            const uniqueRatio = p.totalRows > 0 ? (p.distinctCount ?? 0) / p.totalRows : 1;
+            return uniqueRatio > 0.9 ? 100 : uniqueRatio > 0.5 ? 80 : 60;
+        })
+    );
+}
+
+/** Per column: recognised string patterns and a non-negative, moderate numeric spread score high. */
+function validity(profiles: DetailedColumnProfile[]): number {
+    return average(
+        profiles.map((p) => {
+            if (p.stringStats && p.stringStats.patternMatches.length > 0) return 90;
+            if (p.numericStats) {
+                const { min, avg, stdDev } = p.numericStats;
+                return min >= 0 && avg > 0 && stdDev / avg < 2 ? 100 : 80;
+            }
+            return 85;
+        })
+    );
+}
+
+function qualityIssues(m: Omit<DataQualityMetrics, 'issues' | 'overallScore'>): string[] {
+    const issues: string[] = [];
+    if (m.completenessScore < 90) {
+        issues.push(`Low data completeness (${m.completenessScore.toFixed(1)}%). Consider handling missing values.`);
+    }
+    if (m.consistencyScore < 80) {
+        issues.push(`Low data consistency (${m.consistencyScore.toFixed(1)}%). Review duplicate values and data standardization.`);
+    }
+    if (m.validityScore < 85) {
+        issues.push(`Data validity concerns (${m.validityScore.toFixed(1)}%). Review data type constraints and patterns.`);
+    }
+    return issues.length > 0 ? issues : ['No significant data quality issues detected.'];
+}
+
 /**
  * Scores completeness (non-NULL share), consistency (distinct ratio per column) and validity
  * (recognised patterns, numeric spread) from column profiles; overall = 40/30/30 weighted.
  */
 export function computeQualityMetrics(columnProfiles: DetailedColumnProfile[]): DataQualityMetrics {
-    const qualityMetrics: DataQualityMetrics = {
-        overallScore: 0,
-        completenessScore: 0,
-        consistencyScore: 0,
-        validityScore: 0,
-        issues: [],
+    const scores = {
+        completenessScore: completeness(columnProfiles),
+        consistencyScore: consistency(columnProfiles),
+        validityScore: validity(columnProfiles),
     };
-
-    // Completeness: percentage of non-null values across all columns
-    let totalValues = 0;
-    let nullValues = 0;
-    for (const profile of columnProfiles) {
-        totalValues += profile.totalRows;
-        nullValues += profile.nullCount;
-    }
-    qualityMetrics.completenessScore =
-        totalValues > 0 ? ((totalValues - nullValues) / totalValues) * 100 : 100;
-
-    // Consistency: check for duplicate values and uniformity
-    let consistencyScoreSum = 0;
-    let consistencyColumns = 0;
-    for (const profile of columnProfiles) {
-        // High cardinality indicates good consistency for identifiers
-        // Low cardinality with many duplicates indicates potential issues
-        const uniqueRatio = profile.totalRows > 0 ? profile.distinctCount / profile.totalRows : 1;
-        if (uniqueRatio > 0.9) {
-            consistencyScoreSum += 100;
-        } else if (uniqueRatio > 0.5) {
-            consistencyScoreSum += 80;
-        } else {
-            consistencyScoreSum += 60;
-        }
-        consistencyColumns++;
-    }
-    qualityMetrics.consistencyScore =
-        consistencyColumns > 0 ? consistencyScoreSum / consistencyColumns : 100;
-
-    // Validity: check for data type consistency and pattern violations
-    let validityScoreSum = 0;
-    let validityColumns = 0;
-    for (const profile of columnProfiles) {
-        if (profile.stringStats && profile.stringStats.patternMatches.length > 0) {
-            // String columns with recognized patterns are generally valid
-            validityScoreSum += 90;
-        } else if (profile.numericStats) {
-            // Numeric columns with reasonable distribution
-            const stats = profile.numericStats;
-            if (stats.min >= 0 && stats.avg > 0 && stats.stdDev / stats.avg < 2) {
-                validityScoreSum += 100;
-            } else {
-                validityScoreSum += 80;
-            }
-        } else {
-            validityScoreSum += 85;
-        }
-        validityColumns++;
-    }
-    qualityMetrics.validityScore =
-        validityColumns > 0 ? validityScoreSum / validityColumns : 100;
-
-    // Overall score (weighted average)
-    qualityMetrics.overallScore =
-        qualityMetrics.completenessScore * 0.4 +
-        qualityMetrics.consistencyScore * 0.3 +
-        qualityMetrics.validityScore * 0.3;
-
-    // Generate issues based on scores
-    if (qualityMetrics.completenessScore < 90) {
-        qualityMetrics.issues.push(
-            `Low data completeness (${qualityMetrics.completenessScore.toFixed(1)}%). Consider handling missing values.`
-        );
-    }
-    if (qualityMetrics.consistencyScore < 80) {
-        qualityMetrics.issues.push(
-            `Low data consistency (${qualityMetrics.consistencyScore.toFixed(1)}%). Review duplicate values and data standardization.`
-        );
-    }
-    if (qualityMetrics.validityScore < 85) {
-        qualityMetrics.issues.push(
-            `Data validity concerns (${qualityMetrics.validityScore.toFixed(1)}%). Review data type constraints and patterns.`
-        );
-    }
-    if (qualityMetrics.issues.length === 0) {
-        qualityMetrics.issues.push('No significant data quality issues detected.');
-    }
-
-    return qualityMetrics;
+    return {
+        overallScore: scores.completenessScore * 0.4 + scores.consistencyScore * 0.3 + scores.validityScore * 0.3,
+        ...scores,
+        issues: qualityIssues(scores),
+    };
 }

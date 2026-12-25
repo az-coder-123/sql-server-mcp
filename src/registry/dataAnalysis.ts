@@ -1,4 +1,3 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import { invalidateCache } from '../cache/schemaCache';
@@ -10,27 +9,25 @@ import { executeReadQuery } from '../tools/queryTools';
 import { analyzeTable } from '../tools/tableAnalysisTools';
 import { getTableIndexes } from '../tools/tableIndexTools';
 import { getTableStatistics } from '../tools/tableStatisticsTools';
-import { annotationsFor } from '../toolAnnotations';
 import { formatResult } from './formatResult';
+import { tool, ToolDefinition } from './tool';
 
 /** Querying, export and data analysis. */
-export function registerDataAnalysisTools(server: McpServer): void {
-    server.registerTool(
+export const dataAnalysisTools: ToolDefinition[] = [
+    tool(
         'execute_read_query',
         {
-            annotations: annotationsFor('execute_read_query'),
             description: 'Execute a read-only SQL SELECT query (automatically validated and row-limited)',
             inputSchema: z.object({
                 sqlQuery: z.string().describe('T-SQL SELECT query to execute'),
             }),
         },
         async ({ sqlQuery }) => formatResult(await executeReadQuery(sqlQuery))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'export_table_data',
         {
-            annotations: annotationsFor('export_table_data'),
             description: 'Export table data to JSON or CSV format',
             inputSchema: z.object({
                 tableName: z.string().describe('Name of the table'),
@@ -50,11 +47,11 @@ export function registerDataAnalysisTools(server: McpServer): void {
         },
         async ({ tableName, format, schema, whereClause, limit }) =>
             formatResult(await exportTableData(tableName, format, schema, whereClause, limit))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'clear_cache',
-        { description: 'Clear the schema metadata cache to force fresh data from the database', annotations: annotationsFor('clear_cache') },
+        { description: 'Clear the schema metadata cache to force fresh data from the database' },
         async () => {
             invalidateCache();
             return {
@@ -63,12 +60,11 @@ export function registerDataAnalysisTools(server: McpServer): void {
                 ],
             };
         }
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'get_table_statistics',
         {
-            annotations: annotationsFor('get_table_statistics'),
             description: 'Get table statistics including row count, size, and timestamps',
             inputSchema: z.object({
                 tableName: z.string().describe('Name of the table'),
@@ -77,12 +73,11 @@ export function registerDataAnalysisTools(server: McpServer): void {
         },
         async ({ tableName, schema }) =>
             formatResult(await getTableStatistics(tableName, schema))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'get_table_indexes',
         {
-            annotations: annotationsFor('get_table_indexes'),
             description: 'Get all indexes for a table with column details',
             inputSchema: z.object({
                 tableName: z.string().describe('Name of the table'),
@@ -91,12 +86,11 @@ export function registerDataAnalysisTools(server: McpServer): void {
         },
         async ({ tableName, schema }) =>
             formatResult(await getTableIndexes(tableName, schema))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'analyze_table',
         {
-            annotations: annotationsFor('analyze_table'),
             description: 'Analyze table data to get distribution statistics for each column',
             inputSchema: z.object({
                 tableName: z.string().describe('Name of the table'),
@@ -104,12 +98,11 @@ export function registerDataAnalysisTools(server: McpServer): void {
             }),
         },
         async ({ tableName, schema }) => formatResult(await analyzeTable(tableName, schema))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'get_column_distribution',
         {
-            annotations: annotationsFor('get_column_distribution'),
             description: 'Get detailed distribution statistics for a specific column',
             inputSchema: z.object({
                 tableName: z.string().describe('Name of the table'),
@@ -121,12 +114,11 @@ export function registerDataAnalysisTools(server: McpServer): void {
         },
         async ({ tableName, columnName, schema, topN, includeHistogram }) =>
             formatResult(await getColumnDistribution(tableName, columnName, schema, topN, includeHistogram))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'validate_data_integrity',
         {
-            annotations: annotationsFor('validate_data_integrity'),
             description:
                 'Validate data integrity for a table: orphan rows under untrusted or disabled foreign keys, fully duplicated rows, NULL counts in nullable columns',
             inputSchema: z.object({
@@ -139,12 +131,11 @@ export function registerDataAnalysisTools(server: McpServer): void {
         },
         async ({ tableName, schema, checkFK, checkDuplicates, checkNulls }) =>
             formatResult(await validateDataIntegrity(tableName, schema, checkFK, checkDuplicates, checkNulls))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'get_data_profile',
         {
-            annotations: annotationsFor('get_data_profile'),
             description: 'Get comprehensive data profile for a table including quality metrics',
             inputSchema: z.object({
                 tableName: z.string().describe('Name of the table'),
@@ -154,5 +145,5 @@ export function registerDataAnalysisTools(server: McpServer): void {
         },
         async ({ tableName, schema, sampleSize }) =>
             formatResult(await getDataProfile(tableName, schema, sampleSize))
-    );
-}
+    ),
+];

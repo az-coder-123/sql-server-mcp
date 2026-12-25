@@ -33,3 +33,11 @@ export function toSqlInt(value: number | undefined, fallback: number, min: numbe
 export function isValidCollationName(name: string): boolean {
     return /^[A-Za-z0-9_]{1,128}$/.test(name);
 }
+
+/**
+ * SQL that resolves @schema plus the named parameter to an object id, quoting both parts
+ * so names containing dots, spaces or brackets resolve correctly.
+ */
+export function objectIdSql(nameParam: string): string {
+    return `OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@${nameParam}))`;
+}

@@ -2,6 +2,8 @@ import { getCached, setCached } from '../cache/schemaCache';
 import { getPool } from '../config/database';
 import { ColumnInfo, DatabaseInfo, ForeignKeyRelationship, TableInfo, ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { objectIdSql } from '../utils/sqlQuote';
+import { toolError } from '../utils/toolResult';
 
 export async function listDatabases(): Promise<ToolResult> {
     try {
@@ -56,6 +58,47 @@ export async function listTables(schema?: string): Promise<ToolResult> {
     }
 }
 
+const TABLE_ID = objectIdSql('table');
+
+/** Columns with primary key flag and MS_Description (matched by column id, not ordinal position). */
+const DESCRIBE_TABLE_SQL = `
+    SELECT
+        c.COLUMN_NAME,
+        c.DATA_TYPE,
+        c.CHARACTER_MAXIMUM_LENGTH,
+        c.IS_NULLABLE,
+        c.COLUMN_DEFAULT,
+        CASE WHEN pk.COLUMN_NAME IS NOT NULL THEN 1 ELSE 0 END AS IS_PK,
+        ep.value AS DESCRIPTION
+    FROM INFORMATION_SCHEMA.COLUMNS c
+    LEFT JOIN (
+        SELECT ku.TABLE_SCHEMA, ku.TABLE_NAME, ku.COLUMN_NAME
+        FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+        JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE ku
+        ON tc.CONSTRAINT_NAME = ku.CONSTRAINT_NAME
+        AND tc.TABLE_SCHEMA = ku.TABLE_SCHEMA
+        WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
+    ) pk ON pk.TABLE_SCHEMA = c.TABLE_SCHEMA
+        AND pk.TABLE_NAME = c.TABLE_NAME
+        AND pk.COLUMN_NAME = c.COLUMN_NAME
+    LEFT JOIN sys.extended_properties ep
+        ON ep.class = 1
+        AND ep.major_id = ${TABLE_ID}
+        AND ep.minor_id = COLUMNPROPERTY(${TABLE_ID}, c.COLUMN_NAME, 'ColumnId')
+        AND ep.name = 'MS_Description'
+    WHERE c.TABLE_SCHEMA = @schema AND c.TABLE_NAME = @table
+    ORDER BY c.ORDINAL_POSITION`;
+
+interface DescribeTableRow {
+    COLUMN_NAME: string;
+    DATA_TYPE: string;
+    CHARACTER_MAXIMUM_LENGTH: number | null;
+    IS_NULLABLE: string;
+    COLUMN_DEFAULT: string | null;
+    IS_PK: number;
+    DESCRIPTION: string | null;
+}
+
 export async function describeTable(tableName: string, schema?: string): Promise<ToolResult> {
     try {
         const schemaName = schema || 'dbo';
@@ -68,51 +111,10 @@ export async function describeTable(tableName: string, schema?: string): Promise
         const result = await pool.request()
             .input('schema', schemaName)
             .input('table', tableName)
-            .query<{
-                COLUMN_NAME: string;
-                DATA_TYPE: string;
-                CHARACTER_MAXIMUM_LENGTH: number | null;
-                IS_NULLABLE: string;
-                COLUMN_DEFAULT: string | null;
-                IS_PK: number;
-                DESCRIPTION: string | null;
-            }>(`
-            SELECT
-                c.COLUMN_NAME,
-                c.DATA_TYPE,
-                c.CHARACTER_MAXIMUM_LENGTH,
-                c.IS_NULLABLE,
-                c.COLUMN_DEFAULT,
-                CASE WHEN pk.COLUMN_NAME IS NOT NULL THEN 1 ELSE 0 END AS IS_PK,
-                ep.value AS DESCRIPTION
-            FROM INFORMATION_SCHEMA.COLUMNS c
-            LEFT JOIN (
-                SELECT ku.TABLE_SCHEMA, ku.TABLE_NAME, ku.COLUMN_NAME
-                FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
-                JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE ku
-                ON tc.CONSTRAINT_NAME = ku.CONSTRAINT_NAME
-                AND tc.TABLE_SCHEMA = ku.TABLE_SCHEMA
-                WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
-            ) pk ON pk.TABLE_SCHEMA = c.TABLE_SCHEMA
-                AND pk.TABLE_NAME = c.TABLE_NAME
-                AND pk.COLUMN_NAME = c.COLUMN_NAME
-            LEFT JOIN sys.extended_properties ep
-                ON ep.major_id = OBJECT_ID(@schema + '.' + @table)
-                AND ep.minor_id = c.ORDINAL_POSITION
-                AND ep.name = 'MS_Description'
-            WHERE c.TABLE_SCHEMA = @schema AND c.TABLE_NAME = @table
-            ORDER BY c.ORDINAL_POSITION
-        `);
+            .query<DescribeTableRow>(DESCRIBE_TABLE_SQL);
 
         if (result.recordset.length === 0) {
-            return {
-                success: false,
-                error: {
-                    errorCode: 'TABLE_NOT_FOUND',
-                    message: `Table "${schemaName}.${tableName}" not found.`,
-                    suggestion: 'Use the "list_tables" tool to see available tables.',
-                },
-            };
+            return toolError('TABLE_NOT_FOUND', `Table "${schemaName}.${tableName}" not found.`, 'Use the "list_tables" tool to see available tables.');
         }
 
         const data: ColumnInfo[] = result.recordset.map(r => ({
@@ -132,6 +134,35 @@ export async function describeTable(tableName: string, schema?: string): Promise
     }
 }
 
+const TABLE_RELATIONSHIPS_SQL = `
+    SELECT
+        fk.name AS CONSTRAINT_NAME,
+        SCHEMA_NAME(tp.schema_id) AS PARENT_SCHEMA,
+        tp.name AS PARENT_TABLE,
+        cp.name AS PARENT_COLUMN,
+        SCHEMA_NAME(tr.schema_id) AS REFERENCED_SCHEMA,
+        tr.name AS REFERENCED_TABLE,
+        cr.name AS REFERENCED_COLUMN
+    FROM sys.foreign_keys fk
+    JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
+    JOIN sys.tables tp ON fkc.parent_object_id = tp.object_id
+    JOIN sys.columns cp ON fkc.parent_object_id = cp.object_id AND fkc.parent_column_id = cp.column_id
+    JOIN sys.tables tr ON fkc.referenced_object_id = tr.object_id
+    JOIN sys.columns cr ON fkc.referenced_object_id = cr.object_id AND fkc.referenced_column_id = cr.column_id
+    WHERE (tp.name = @table AND SCHEMA_NAME(tp.schema_id) = @schema)
+        OR (tr.name = @table AND SCHEMA_NAME(tr.schema_id) = @schema)
+    ORDER BY fk.name`;
+
+interface TableRelationshipsRow {
+    CONSTRAINT_NAME: string;
+    PARENT_SCHEMA: string;
+    PARENT_TABLE: string;
+    PARENT_COLUMN: string;
+    REFERENCED_SCHEMA: string;
+    REFERENCED_TABLE: string;
+    REFERENCED_COLUMN: string;
+}
+
 export async function getTableRelationships(tableName: string, schema?: string): Promise<ToolResult> {
     try {
         const schemaName = schema || 'dbo';
@@ -142,33 +173,7 @@ export async function getTableRelationships(tableName: string, schema?: string):
         const result = await pool.request()
             .input('schema', schemaName)
             .input('table', tableName)
-            .query<{
-                CONSTRAINT_NAME: string;
-                PARENT_SCHEMA: string;
-                PARENT_TABLE: string;
-                PARENT_COLUMN: string;
-                REFERENCED_SCHEMA: string;
-                REFERENCED_TABLE: string;
-                REFERENCED_COLUMN: string;
-            }>(`
-            SELECT
-                fk.name AS CONSTRAINT_NAME,
-                SCHEMA_NAME(tp.schema_id) AS PARENT_SCHEMA,
-                tp.name AS PARENT_TABLE,
-                cp.name AS PARENT_COLUMN,
-                SCHEMA_NAME(tr.schema_id) AS REFERENCED_SCHEMA,
-                tr.name AS REFERENCED_TABLE,
-                cr.name AS REFERENCED_COLUMN
-            FROM sys.foreign_keys fk
-            JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
-            JOIN sys.tables tp ON fkc.parent_object_id = tp.object_id
-            JOIN sys.columns cp ON fkc.parent_object_id = cp.object_id AND fkc.parent_column_id = cp.column_id
-            JOIN sys.tables tr ON fkc.referenced_object_id = tr.object_id
-            JOIN sys.columns cr ON fkc.referenced_object_id = cr.object_id AND fkc.referenced_column_id = cr.column_id
-            WHERE (tp.name = @table AND SCHEMA_NAME(tp.schema_id) = @schema)
-                OR (tr.name = @table AND SCHEMA_NAME(tr.schema_id) = @schema)
-            ORDER BY fk.name
-        `);
+            .query<TableRelationshipsRow>(TABLE_RELATIONSHIPS_SQL);
 
         const data: ForeignKeyRelationship[] = result.recordset.map(r => ({
             constraintName: r.CONSTRAINT_NAME,

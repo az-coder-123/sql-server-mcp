@@ -8,17 +8,19 @@ const forTable = (pool: Pool, schema: string, table: string) => pool.request().i
 
 const OBJECT = `OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@table))`;
 
+interface ColumnRow {
+    column: string;
+    type: string;
+    maxLength: number;
+    isNullable: boolean;
+    isPrimaryKey: boolean;
+    isForeignKey: boolean;
+    defaultValue: string | null;
+    description: string | null;
+}
+
 async function readColumns(pool: Pool, schema: string, table: string): Promise<ColumnDocumentation[]> {
-    const result = await forTable(pool, schema, table).query<{
-        column: string;
-        type: string;
-        maxLength: number;
-        isNullable: boolean;
-        isPrimaryKey: boolean;
-        isForeignKey: boolean;
-        defaultValue: string | null;
-        description: string | null;
-    }>(`
+    const result = await forTable(pool, schema, table).query<ColumnRow>(`
         SELECT
             c.name AS [column],
             UPPER(t.name) +

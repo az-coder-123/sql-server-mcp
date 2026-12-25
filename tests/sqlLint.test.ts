@@ -75,4 +75,34 @@ describe('SQL in tool sources', () => {
             );
         expect(offenders).toEqual([]);
     });
+
+    it('quotes both parts of a name passed to OBJECT_ID: @schema + \'.\' + @name breaks on dots and brackets', () => {
+        const offenders = literals.flatMap(({ file, line, sql }) =>
+            [...sql.matchAll(/OBJECT_ID\(\s*@\w+\s*\+/g)].map((m) => `${file}:${line} ${m[0]}`)
+        );
+        expect(offenders).toEqual([]);
+    });
+
+    it('passes a schema id to SCHEMA_NAME, never an object id', () => {
+        const offenders = literals.flatMap(({ file, line, sql }) =>
+            [...sql.matchAll(/(?<!OBJECT_)SCHEMA_NAME\(\s*\w+\.(object_id|referencing_id|referenced_id|parent_object_id|parent_id)\s*\)/g)].map(
+                (m) => `${file}:${line} ${m[0]}`
+            )
+        );
+        expect(offenders).toEqual([]);
+    });
+
+    it('never wraps a raw value in brackets: [${name}] lets "]" end the identifier, use quoteIdentifier', () => {
+        const offenders = readdirSync(TOOLS_DIR)
+            .filter((f) => f.endsWith('.ts'))
+            .flatMap((file) =>
+                readFileSync(join(TOOLS_DIR, file), 'utf8')
+                    .split('\n')
+                    .map((text, i) => ({ text, line: i + 1 }))
+                    // mapSqlError only builds the error message; that text is never executed.
+                    .filter(({ text }) => text.includes('[${') && !text.includes('mapSqlError'))
+                    .map(({ line }) => `${file}:${line}`)
+            );
+        expect(offenders).toEqual([]);
+    });
 });

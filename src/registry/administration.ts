@@ -1,4 +1,3 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import { backupDatabase, getBackupFileList, getBackupHeader, listBackups } from '../tools/backupTools';
@@ -6,51 +5,47 @@ import { createDatabase } from '../tools/createDatabaseTools';
 import { checkDatabaseConnections, disconnectDatabaseUsers } from '../tools/databaseConnectionTools';
 import { restoreDatabase } from '../tools/restoreTools';
 import { killDatabaseSessions } from '../tools/sessionTools';
-import { annotationsFor } from '../toolAnnotations';
 import { formatResult } from './formatResult';
+import { tool, ToolDefinition } from './tool';
 
 /** Backup, restore, database creation and sessions (several of these write: see toolAnnotations.ts). */
-export function registerAdministrationTools(server: McpServer): void {
-    server.registerTool(
+export const administrationTools: ToolDefinition[] = [
+    tool(
         'list_backups',
         {
-            annotations: annotationsFor('list_backups'),
             description: 'List recent backup history from msdb, optionally filtered by database name',
             inputSchema: z.object({
                 databaseName: z.string().optional().describe('Filter by database name (default: all databases)'),
             }),
         },
         async ({ databaseName }) => formatResult(await listBackups(databaseName))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'get_backup_header',
         {
-            annotations: annotationsFor('get_backup_header'),
             description: 'Get backup metadata and header information from a .bak file',
             inputSchema: z.object({
                 backupPath: z.string().describe('Full path to the backup file'),
             }),
         },
         async ({ backupPath }) => formatResult(await getBackupHeader(backupPath))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'get_backup_file_list',
         {
-            annotations: annotationsFor('get_backup_file_list'),
             description: 'Get the list of data and log files contained in a backup file',
             inputSchema: z.object({
                 backupPath: z.string().describe('Full path to the backup file'),
             }),
         },
         async ({ backupPath }) => formatResult(await getBackupFileList(backupPath))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'backup_database',
         {
-            annotations: annotationsFor('backup_database'),
             description: 'Backup a SQL Server database to a .bak file with optional compression',
             inputSchema: z.object({
                 databaseName: z.string().describe('Name of the database to backup'),
@@ -61,12 +56,11 @@ export function registerAdministrationTools(server: McpServer): void {
         },
         async ({ databaseName, backupPath, backupType, description }) =>
             formatResult(await backupDatabase(databaseName, backupPath, backupType, description))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'restore_database',
         {
-            annotations: annotationsFor('restore_database'),
             description: 'Restore a SQL Server database from a .bak file',
             inputSchema: z.object({
                 databaseName: z.string().describe('Name of the database to restore'),
@@ -78,12 +72,11 @@ export function registerAdministrationTools(server: McpServer): void {
         },
         async ({ databaseName, backupPath, fileMoves, withReplace, autoDisconnect }) =>
             formatResult(await restoreDatabase(databaseName, backupPath, fileMoves, withReplace, autoDisconnect))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'create_database',
         {
-            annotations: annotationsFor('create_database'),
             description: 'Create a new SQL Server database with specified options',
             inputSchema: z.object({
                 databaseName: z.string().describe('Name of the database to create'),
@@ -95,24 +88,22 @@ export function registerAdministrationTools(server: McpServer): void {
         },
         async ({ databaseName, collation, initialSizeMB, maxSizeMB, fileGrowthMB }) =>
             formatResult(await createDatabase(databaseName, collation, initialSizeMB, maxSizeMB, fileGrowthMB))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'check_database_connections',
         {
-            annotations: annotationsFor('check_database_connections'),
             description: 'Check active connections to a database (useful before restore)',
             inputSchema: z.object({
                 databaseName: z.string().optional().describe('Database name to check (default: all databases)'),
             }),
         },
         async ({ databaseName }) => formatResult(await checkDatabaseConnections(databaseName))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'disconnect_database_users',
         {
-            annotations: annotationsFor('disconnect_database_users'),
             description: 'Disconnect all users from a database by setting access mode (useful before restore)',
             inputSchema: z.object({
                 databaseName: z.string().describe('Database name to disconnect users from'),
@@ -122,12 +113,11 @@ export function registerAdministrationTools(server: McpServer): void {
         },
         async ({ databaseName, mode, rollbackImmediate }) =>
             formatResult(await disconnectDatabaseUsers(databaseName, mode, rollbackImmediate))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'kill_database_sessions',
         {
-            annotations: annotationsFor('kill_database_sessions'),
             description: 'Kill specific sessions connected to a database',
             inputSchema: z.object({
                 databaseName: z.string().describe('Database name'),
@@ -135,5 +125,5 @@ export function registerAdministrationTools(server: McpServer): void {
             }),
         },
         async ({ databaseName, sessionIds }) => formatResult(await killDatabaseSessions(databaseName, sessionIds))
-    );
-}
+    ),
+];

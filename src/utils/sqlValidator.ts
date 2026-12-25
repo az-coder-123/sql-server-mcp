@@ -35,6 +35,40 @@ interface MaskResult {
     error?: string;
 }
 
+/** End index (exclusive) of the nested block comment starting at i, or -1 if unterminated. */
+function blockCommentEnd(sql: string, i: number): number {
+    let depth = 1;
+    let j = i + 2;
+    while (j < sql.length && depth > 0) {
+        if (sql[j] === '/' && sql[j + 1] === '*') {
+            depth++;
+            j += 2;
+        } else if (sql[j] === '*' && sql[j + 1] === '/') {
+            depth--;
+            j += 2;
+        } else {
+            j++;
+        }
+    }
+    return depth > 0 ? -1 : j;
+}
+
+/** Index of the closing delimiter of the quoted token starting at i (doubled = escaped), or -1. */
+function quotedEnd(sql: string, i: number, close: string): number {
+    let j = i + 1;
+    while (j < sql.length) {
+        if (sql[j] === close) {
+            if (sql[j + 1] !== close) return j;
+            j += 2; // escaped delimiter
+        } else {
+            j++;
+        }
+    }
+    return -1;
+}
+
+const CLOSING: Record<string, string> = { "'": "'", '[': ']', '"': '"' };
+
 /**
  * Replaces comments, string literals and quoted identifiers with spaces (same length),
  * so keyword and semicolon checks see only code. Follows T-SQL lexing: '' inside strings,
@@ -48,59 +82,26 @@ export function maskSql(sql: string): MaskResult {
     while (i < sql.length) {
         const ch = sql[i];
         const next = sql[i + 1];
-
         if (ch === '-' && next === '-') {
             const end = sql.indexOf('\n', i);
             const stop = end === -1 ? sql.length : end;
             out += blank(sql.slice(i, stop));
             i = stop;
-            continue;
-        }
-
-        if (ch === '/' && next === '*') {
-            let depth = 1;
-            let j = i + 2;
-            while (j < sql.length && depth > 0) {
-                if (sql[j] === '/' && sql[j + 1] === '*') {
-                    depth++;
-                    j += 2;
-                } else if (sql[j] === '*' && sql[j + 1] === '/') {
-                    depth--;
-                    j += 2;
-                } else {
-                    j++;
-                }
-            }
-            if (depth > 0) return { error: 'Unterminated block comment.' };
-            out += blank(sql.slice(i, j));
-            i = j;
-            continue;
-        }
-
-        const close = ch === "'" ? "'" : ch === '[' ? ']' : ch === '"' ? '"' : undefined;
-        if (close) {
-            let j = i + 1;
-            for (;;) {
-                if (j >= sql.length) {
-                    return { error: `Unterminated ${ch === "'" ? 'string literal' : 'quoted identifier'}.` };
-                }
-                if (sql[j] === close) {
-                    if (sql[j + 1] === close) {
-                        j += 2; // escaped delimiter
-                        continue;
-                    }
-                    break;
-                }
-                j++;
-            }
+        } else if (ch === '/' && next === '*') {
+            const end = blockCommentEnd(sql, i);
+            if (end === -1) return { error: 'Unterminated block comment.' };
+            out += blank(sql.slice(i, end));
+            i = end;
+        } else if (CLOSING[ch]) {
+            const end = quotedEnd(sql, i, CLOSING[ch]);
+            if (end === -1) return { error: `Unterminated ${ch === "'" ? 'string literal' : 'quoted identifier'}.` };
             // Keep the delimiters so "N'x'" and "[a]" still read as one token.
-            out += ch + blank(sql.slice(i + 1, j)) + close;
-            i = j + 1;
-            continue;
+            out += ch + blank(sql.slice(i + 1, end)) + CLOSING[ch];
+            i = end + 1;
+        } else {
+            out += ch;
+            i++;
         }
-
-        out += ch;
-        i++;
     }
     return { masked: out };
 }

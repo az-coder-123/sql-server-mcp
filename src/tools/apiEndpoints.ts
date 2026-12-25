@@ -58,97 +58,120 @@ export function resourcePath(baseUrl: string, name: string): string {
     return `${baseUrl}/${name.toLowerCase().replace(/_/g, '-')}`;
 }
 
+const LIST_SCHEMA = {
+    type: 'object',
+    properties: {
+        data: { type: 'array', items: { type: 'object' } },
+        meta: {
+            type: 'object',
+            properties: { page: { type: 'integer' }, limit: { type: 'integer' }, total: { type: 'integer' }, totalPages: { type: 'integer' } },
+        },
+    },
+};
+
+const VALIDATION_ERROR_SCHEMA = {
+    type: 'object',
+    properties: { error: { type: 'string' }, message: { type: 'string' }, details: { type: 'array', items: { type: 'object' } } },
+};
+
+/** What every endpoint of one table needs. */
+interface TableApi {
+    tableName: string;
+    pkColumn: string;
+    tablePath: string;
+    itemPath: string;
+    pkParam: APIParameter;
+    /** Writable columns: the server generates identity, computed and rowversion values. */
+    writable: ApiColumn[];
+    tags: string[];
+}
+
+function listEndpoint(t: TableApi): APIEndpoint {
+    return {
+        method: 'GET',
+        path: t.tablePath,
+        summary: `List all ${t.tableName}`,
+        description: `Retrieve a paginated list of all ${t.tableName} records with optional filtering and sorting.`,
+        parameters: [
+            queryParam('page', 'Page number (default: 1)', 'integer', 1),
+            queryParam('limit', 'Records per page (default: 20, max: 100)', 'integer', 20),
+            queryParam('sort', 'Sort field', 'string', t.pkColumn),
+            queryParam('order', 'Sort order (asc or desc)', 'string', 'asc'),
+        ],
+        requestBody: null,
+        responses: [response(200, 'Successful response', LIST_SCHEMA), response(400, 'Bad request - invalid parameters', ERROR_SCHEMA)],
+        tags: t.tags,
+    };
+}
+
+function createEndpoint(t: TableApi): APIEndpoint {
+    const required = t.writable.filter((col) => !col.isNullable && !col.hasDefault).map((col) => col.name);
+    return {
+        method: 'POST',
+        path: t.tablePath,
+        summary: `Create ${t.tableName}`,
+        description: `Create a new ${t.tableName} record.`,
+        parameters: [],
+        requestBody: {
+            description: `${t.tableName} object to create`,
+            contentType: 'application/json',
+            schema: { type: 'object', properties: fieldTypes(t.writable), required },
+        },
+        responses: [response(201, 'Resource created successfully', DATA_SCHEMA), response(400, 'Bad request - invalid data', VALIDATION_ERROR_SCHEMA)],
+        tags: t.tags,
+    };
+}
+
+/** GET, PUT and DELETE on one record by primary key. */
+function itemEndpoints(t: TableApi): [APIEndpoint, APIEndpoint, APIEndpoint] {
+    const notFound = response(404, 'Resource not found', ERROR_SCHEMA);
+    const item = { path: t.itemPath, parameters: [t.pkParam], tags: t.tags };
+    return [
+        {
+            ...item,
+            method: 'GET',
+            summary: `Get ${t.tableName} by ${t.pkColumn}`,
+            description: `Retrieve a single ${t.tableName} record by its primary key.`,
+            requestBody: null,
+            responses: [response(200, 'Successful response', DATA_SCHEMA), notFound],
+        },
+        {
+            ...item,
+            method: 'PUT',
+            summary: `Update ${t.tableName}`,
+            description: `Update an existing ${t.tableName} record. All fields are optional and will be partially updated.`,
+            requestBody: {
+                description: `${t.tableName} fields to update`,
+                contentType: 'application/json',
+                schema: { type: 'object', properties: fieldTypes(t.writable) },
+            },
+            responses: [response(200, 'Resource updated successfully', DATA_SCHEMA), notFound],
+        },
+        {
+            ...item,
+            method: 'DELETE',
+            summary: `Delete ${t.tableName}`,
+            description: `Delete a ${t.tableName} record by its primary key.`,
+            requestBody: null,
+            responses: [response(204, 'Resource deleted successfully', {}), notFound],
+        },
+    ];
+}
+
 /** List, get, create, update and delete endpoints for one table. */
 export function tableEndpoints(tableName: string, baseUrl: string, pkColumn: string, columns: ApiColumn[]): APIEndpoint[] {
     const tablePath = resourcePath(baseUrl, tableName);
-    const itemPath = `${tablePath}/{${pkColumn}}`;
-    const pkParam: APIParameter = { name: pkColumn, in: 'path', description: `${tableName} primary key`, required: true, type: 'string' };
-    // Writable columns: the server generates identity, computed and rowversion values.
-    const writable = columns.filter((col) => !col.isGenerated);
-    const required = writable.filter((col) => !col.isNullable && !col.hasDefault).map((col) => col.name);
-    const notFound = response(404, 'Resource not found', ERROR_SCHEMA);
-    const tags = [tableName];
-
-    const listSchema = {
-        type: 'object',
-        properties: {
-            data: { type: 'array', items: { type: 'object' } },
-            meta: {
-                type: 'object',
-                properties: { page: { type: 'integer' }, limit: { type: 'integer' }, total: { type: 'integer' }, totalPages: { type: 'integer' } },
-            },
-        },
+    const api: TableApi = {
+        tableName,
+        pkColumn,
+        tablePath,
+        itemPath: `${tablePath}/{${pkColumn}}`,
+        pkParam: { name: pkColumn, in: 'path', description: `${tableName} primary key`, required: true, type: 'string' },
+        writable: columns.filter((col) => !col.isGenerated),
+        tags: [tableName],
     };
-    const createErrorSchema = {
-        type: 'object',
-        properties: { error: { type: 'string' }, message: { type: 'string' }, details: { type: 'array', items: { type: 'object' } } },
-    };
-
-    return [
-        {
-            method: 'GET',
-            path: tablePath,
-            summary: `List all ${tableName}`,
-            description: `Retrieve a paginated list of all ${tableName} records with optional filtering and sorting.`,
-            parameters: [
-                queryParam('page', 'Page number (default: 1)', 'integer', 1),
-                queryParam('limit', 'Records per page (default: 20, max: 100)', 'integer', 20),
-                queryParam('sort', 'Sort field', 'string', pkColumn),
-                queryParam('order', 'Sort order (asc or desc)', 'string', 'asc'),
-            ],
-            requestBody: null,
-            responses: [response(200, 'Successful response', listSchema), response(400, 'Bad request - invalid parameters', ERROR_SCHEMA)],
-            tags,
-        },
-        {
-            method: 'GET',
-            path: itemPath,
-            summary: `Get ${tableName} by ${pkColumn}`,
-            description: `Retrieve a single ${tableName} record by its primary key.`,
-            parameters: [pkParam],
-            requestBody: null,
-            responses: [response(200, 'Successful response', DATA_SCHEMA), notFound],
-            tags,
-        },
-        {
-            method: 'POST',
-            path: tablePath,
-            summary: `Create ${tableName}`,
-            description: `Create a new ${tableName} record.`,
-            parameters: [],
-            requestBody: {
-                description: `${tableName} object to create`,
-                contentType: 'application/json',
-                schema: { type: 'object', properties: fieldTypes(writable), required },
-            },
-            responses: [response(201, 'Resource created successfully', DATA_SCHEMA), response(400, 'Bad request - invalid data', createErrorSchema)],
-            tags,
-        },
-        {
-            method: 'PUT',
-            path: itemPath,
-            summary: `Update ${tableName}`,
-            description: `Update an existing ${tableName} record. All fields are optional and will be partially updated.`,
-            parameters: [pkParam],
-            requestBody: {
-                description: `${tableName} fields to update`,
-                contentType: 'application/json',
-                schema: { type: 'object', properties: fieldTypes(writable) },
-            },
-            responses: [response(200, 'Resource updated successfully', DATA_SCHEMA), notFound],
-            tags,
-        },
-        {
-            method: 'DELETE',
-            path: itemPath,
-            summary: `Delete ${tableName}`,
-            description: `Delete a ${tableName} record by its primary key.`,
-            parameters: [pkParam],
-            requestBody: null,
-            responses: [response(204, 'Resource deleted successfully', {}), notFound],
-            tags,
-        },
-    ];
+    const [get, update, remove] = itemEndpoints(api);
+    return [listEndpoint(api), get, createEndpoint(api), update, remove];
 }
 
 /**

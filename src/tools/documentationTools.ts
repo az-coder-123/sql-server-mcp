@@ -2,6 +2,7 @@ import { getPool } from '../config/database';
 import { SchemaDocumentation, TableDocumentation, ToolResult, ViewDocumentation } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
 import { documentTable } from './tableDocumentation';
+import { toolError } from '../utils/toolResult';
 
 type Pool = Awaited<ReturnType<typeof getPool>>;
 
@@ -77,14 +78,7 @@ export async function generateSchemaDocumentation(schema?: string, includeViews:
         `);
 
         if (schema && schemaResult.recordset.length === 0) {
-            return {
-                success: false,
-                error: {
-                    errorCode: 'SCHEMA_NOT_FOUND',
-                    message: `Schema "${schema}" not found.`,
-                    suggestion: 'Use the "list_schemas" tool to see available schemas.',
-                },
-            };
+            return toolError('SCHEMA_NOT_FOUND', `Schema "${schema}" not found.`, 'Use the "list_schemas" tool to see available schemas.');
         }
 
         const documentations: SchemaDocumentation[] = [];

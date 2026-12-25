@@ -1,6 +1,42 @@
 import { getPool } from '../config/database';
 import { TableStatistics, ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { toolError } from '../utils/toolResult';
+
+const TABLE_STATISTICS_SQL = `
+    SELECT
+        s.name AS SchemaName,
+        t.name AS TableName,
+        SUM(p.rows) AS [RowCount],
+        CAST(SUM(a.total_pages) * 8.0 / 1024.0 AS DECIMAL(10, 2)) AS DataSizeMB,
+        CAST(SUM(a.used_pages) * 8.0 / 1024.0 AS DECIMAL(10, 2)) AS IndexSizeMB,
+        CAST(SUM(a.total_pages) * 8.0 / 1024.0 AS DECIMAL(10, 2)) AS TotalSizeMB,
+        t.create_date AS CreateDate,
+        t.modify_date AS ModifyDate
+    FROM sys.tables t
+    INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
+    INNER JOIN sys.indexes i ON t.object_id = i.object_id
+    INNER JOIN sys.partitions p ON i.object_id = p.object_id AND i.index_id = p.index_id
+    INNER JOIN sys.allocation_units a ON p.partition_id = a.container_id
+    WHERE s.name = @schema
+        AND t.name = @table
+        AND i.index_id IN (0, 1)
+    GROUP BY
+        s.name,
+        t.name,
+        t.create_date,
+        t.modify_date`;
+
+interface TableStatisticsRow {
+    SchemaName: string;
+    TableName: string;
+    RowCount: number;
+    DataSizeMB: number;
+    IndexSizeMB: number;
+    TotalSizeMB: number;
+    CreateDate: Date;
+    ModifyDate: Date | null;
+}
 
 /**
  * Get statistics for a specific table including row count, size, and timestamps
@@ -20,49 +56,10 @@ export async function getTableStatistics(
             .request()
             .input('schema', schemaName)
             .input('table', tableName)
-            .query<{
-                SchemaName: string;
-                TableName: string;
-                RowCount: number;
-                DataSizeMB: number;
-                IndexSizeMB: number;
-                TotalSizeMB: number;
-                CreateDate: Date;
-                ModifyDate: Date | null;
-            }>(`
-            SELECT
-                s.name AS SchemaName,
-                t.name AS TableName,
-                SUM(p.rows) AS [RowCount],
-                CAST(SUM(a.total_pages) * 8.0 / 1024.0 AS DECIMAL(10, 2)) AS DataSizeMB,
-                CAST(SUM(a.used_pages) * 8.0 / 1024.0 AS DECIMAL(10, 2)) AS IndexSizeMB,
-                CAST(SUM(a.total_pages) * 8.0 / 1024.0 AS DECIMAL(10, 2)) AS TotalSizeMB,
-                t.create_date AS CreateDate,
-                t.modify_date AS ModifyDate
-            FROM sys.tables t
-            INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
-            INNER JOIN sys.indexes i ON t.object_id = i.object_id
-            INNER JOIN sys.partitions p ON i.object_id = p.object_id AND i.index_id = p.index_id
-            INNER JOIN sys.allocation_units a ON p.partition_id = a.container_id
-            WHERE s.name = @schema
-                AND t.name = @table
-                AND i.index_id IN (0, 1)
-            GROUP BY
-                s.name,
-                t.name,
-                t.create_date,
-                t.modify_date
-        `);
+            .query<TableStatisticsRow>(TABLE_STATISTICS_SQL);
 
         if (result.recordset.length === 0) {
-            return {
-                success: false,
-                error: {
-                    errorCode: 'TABLE_NOT_FOUND',
-                    message: `Table "${schemaName}.${tableName}" not found.`,
-                    suggestion: 'Use the "list_tables" tool to see available tables.',
-                },
-            };
+            return toolError('TABLE_NOT_FOUND', `Table "${schemaName}.${tableName}" not found.`, 'Use the "list_tables" tool to see available tables.');
         }
 
         const row = result.recordset[0];

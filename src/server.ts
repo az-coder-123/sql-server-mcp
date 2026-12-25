@@ -1,11 +1,20 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import { registerExplorationTools } from './registry/exploration';
-import { registerDataAnalysisTools } from './registry/dataAnalysis';
-import { registerDesignTools } from './registry/design';
-import { registerDocumentationTools } from './registry/documentation';
-import { registerSecurityTools } from './registry/security';
-import { registerAdministrationTools } from './registry/administration';
+import { explorationTools } from './registry/exploration';
+import { dataAnalysisTools } from './registry/dataAnalysis';
+import { designTools } from './registry/design';
+import { documentationTools } from './registry/documentation';
+import { securityTools } from './registry/security';
+import { administrationTools } from './registry/administration';
+
+const TOOLS = [
+    ...explorationTools,
+    ...dataAnalysisTools,
+    ...designTools,
+    ...documentationTools,
+    ...securityTools,
+    ...administrationTools,
+];
 
 export const SERVER_NAME = 'sql-server-mcp';
 export const SERVER_VERSION = '1.0.0';
@@ -33,12 +42,9 @@ export function createMcpServer(): McpServer {
         }
     );
 
-    registerExplorationTools(server);
-    registerDataAnalysisTools(server);
-    registerDesignTools(server);
-    registerDocumentationTools(server);
-    registerSecurityTools(server);
-    registerAdministrationTools(server);
+    for (const register of TOOLS) {
+        register(server);
+    }
 
     return server;
 }

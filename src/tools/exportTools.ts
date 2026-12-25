@@ -4,6 +4,8 @@ import { mapSqlError } from '../utils/errorMapper';
 import { serializeRow } from '../utils/serialize';
 import { quoteIdentifier, toSqlInt } from '../utils/sqlQuote';
 import { validateQuery } from '../utils/sqlValidator';
+import { columnNames } from './queryTools';
+import { toolError } from '../utils/toolResult';
 
 /**
  * Convert row data to CSV format
@@ -17,6 +19,22 @@ function csvField(value: unknown): string {
 
 function rowToCSV(row: Record<string, unknown>, columns: string[]): string {
     return columns.map((col) => csvField(row[col])).join(',');
+}
+
+/**
+ * WHERE text to append, or an error. The exact text that will run is validated: the clause is
+ * parenthesized and followed by a newline so a trailing "--" comment cannot swallow the row limit.
+ */
+function whereFilter(whereClause?: string): { filter: string; error?: string } {
+    if (!whereClause) return { filter: '' };
+    const filter = ` WHERE (${whereClause})\n`;
+    const validation = validateQuery(`SELECT * FROM t${filter}`);
+    return validation.valid ? { filter } : { filter: '', error: validation.error };
+}
+
+function render(format: 'json' | 'csv', rows: Record<string, unknown>[], columns: string[]): string {
+    if (format === 'json') return JSON.stringify(rows, null, 2);
+    return [columns.map(csvField).join(','), ...rows.map((row) => rowToCSV(row, columns))].join('\n');
 }
 
 /**
@@ -37,74 +55,30 @@ export async function exportTableData(
     try {
         const schemaName = schema || 'dbo';
         const maxRows = toSqlInt(limit, 1000, 1, 100_000);
+        const { filter, error } = whereFilter(whereClause);
+        if (error) {
+            return toolError('INVALID_WHERE_CLAUSE', `Invalid WHERE clause: ${error}`, 'Use a valid SQL WHERE clause condition.');
+        }
+
         const pool = await getPool();
-
-        // Build the query
-        const escapedTableName = quoteIdentifier(tableName);
-        const escapedSchema = quoteIdentifier(schemaName);
-
-        let sqlQuery = `SELECT * FROM ${escapedSchema}.${escapedTableName}`;
-
-        if (whereClause) {
-            // Validate WHERE clause to prevent injection
-            // Validate exactly the text that will run. The clause is parenthesized and followed by a
-            // newline so a trailing "--" comment cannot swallow the ORDER BY ... FETCH row limit.
-            const filter = `WHERE (${whereClause})\n`;
-            const validation = validateQuery(`SELECT * FROM t ${filter}`);
-            if (!validation.valid) {
-                return {
-                    success: false,
-                    error: {
-                        errorCode: 'INVALID_WHERE_CLAUSE',
-                        message: `Invalid WHERE clause: ${validation.error}`,
-                        suggestion: 'Use a valid SQL WHERE clause condition.',
-                    },
-                };
-            }
-            sqlQuery += ` ${filter}`;
-        }
-
-        sqlQuery += ` ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT ${maxRows} ROWS ONLY`;
-
-        const result = await pool.request().query(sqlQuery);
-
+        const result = await pool
+            .request()
+            .query(
+                `SELECT * FROM ${quoteIdentifier(schemaName)}.${quoteIdentifier(tableName)}${filter} ` +
+                    `ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT ${maxRows} ROWS ONLY`
+            );
         if (result.recordset.length === 0) {
-            return {
-                success: false,
-                error: {
-                    errorCode: 'NO_DATA',
-                    message: `No data found in table "${schemaName}.${tableName}" with the specified criteria.`,
-                    suggestion: 'Check the table name, schema, or WHERE clause.',
-                },
-            };
+            return toolError('NO_DATA', `No data found in table "${schemaName}.${tableName}" with the specified criteria.`, 'Check the table name, schema, or WHERE clause.');
         }
-
-        const columns =
-            result.recordset.columns && Object.keys(result.recordset.columns).length > 0
-                ? Object.keys(result.recordset.columns)
-                : Object.keys(result.recordset[0]);
 
         const rows = result.recordset.map(serializeRow);
-
-        let exportedData: string;
-
-        if (format === 'json') {
-            exportedData = JSON.stringify(rows, null, 2);
-        } else {
-            // CSV format
-            const header = columns.map(csvField).join(',');
-            const csvRows = rows.map((row) => rowToCSV(row, columns));
-            exportedData = [header, ...csvRows].join('\n');
-        }
-
         const data: ExportResult = {
             schema: schemaName,
             table: tableName,
-            format: format,
+            format,
             rowCount: rows.length,
-            data: exportedData,
+            data: render(format, rows, columnNames(result.recordset)),
         };
-
         return { success: true, data };
     } catch (err) {
         return mapSqlError(err);

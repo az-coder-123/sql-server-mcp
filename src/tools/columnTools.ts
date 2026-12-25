@@ -2,6 +2,7 @@ import { getPool } from '../config/database';
 import { ColumnDistribution, NumericStats, PatternMatch, StringStats, ToolResult, ValueCount } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
 import { quoteIdentifier, toSqlInt } from '../utils/sqlQuote';
+import { toolError } from '../utils/toolResult';
 
 type Pool = Awaited<ReturnType<typeof getPool>>;
 
@@ -116,6 +117,30 @@ async function findColumnType(pool: Pool, schema: string, table: string, column:
     return result.recordset[0]?.DataType;
 }
 
+async function readCounts(pool: Pool, table: string, col: string, value: string) {
+    const result = await pool.request().query<{ TotalRows: number; NullCount: number; DistinctCount: number }>(`
+        SELECT
+            COUNT_BIG(*) AS TotalRows,
+            SUM(CASE WHEN ${col} IS NULL THEN 1 ELSE 0 END) AS NullCount,
+            COUNT(DISTINCT ${value}) AS DistinctCount
+        FROM ${table}`);
+    const row = result.recordset[0];
+    return { totalRows: Number(row?.TotalRows ?? 0), nullCount: row?.NullCount ?? 0, distinctCount: row?.DistinctCount ?? 0 };
+}
+
+async function readTopValues(pool: Pool, table: string, col: string, value: string, topN: number): Promise<ValueCount[]> {
+    const result = await pool
+        .request()
+        .input('topN', toSqlInt(topN, 20, 1, 1000))
+        .query<{ Value: string | number; Count: number }>(`
+        SELECT TOP (@topN) ${value} AS Value, COUNT(*) AS [Count]
+        FROM ${table}
+        WHERE ${col} IS NOT NULL
+        GROUP BY ${value}
+        ORDER BY COUNT(*) DESC`);
+    return result.recordset.map((row) => ({ value: String(row.Value), count: row.Count }));
+}
+
 /**
  * Get detailed distribution statistics for a specific column.
  * Identifiers are verified against the catalog first, then inlined with quoteIdentifier:
@@ -132,49 +157,15 @@ export async function getColumnDistribution(
     try {
         const schemaName = schema || 'dbo';
         const pool = await getPool();
-
         const dataType = await findColumnType(pool, schemaName, tableName, columnName);
         if (!dataType) {
-            return {
-                success: false,
-                error: {
-                    errorCode: 'COLUMN_NOT_FOUND',
-                    message: `Column "${schemaName}.${tableName}.${columnName}" not found.`,
-                    suggestion: 'Use the "describe_table" tool to see available columns.',
-                },
-            };
+            return toolError('COLUMN_NOT_FOUND', `Column "${schemaName}.${tableName}.${columnName}" not found.`, 'Use the "describe_table" tool to see available columns.');
         }
 
         const table = quoteTableName(schemaName, tableName);
         const col = quoteIdentifier(columnName);
         const value = comparableExpression(col, dataType);
-
-        const statsResult = await pool.request().query<{ TotalRows: number; NullCount: number; DistinctCount: number }>(`
-            SELECT
-                COUNT_BIG(*) AS TotalRows,
-                SUM(CASE WHEN ${col} IS NULL THEN 1 ELSE 0 END) AS NullCount,
-                COUNT(DISTINCT ${value}) AS DistinctCount
-            FROM ${table}
-        `);
-        const totalRows = Number(statsResult.recordset[0]?.TotalRows ?? 0);
-        const nullCount = statsResult.recordset[0]?.NullCount ?? 0;
-        const distinctCount = statsResult.recordset[0]?.DistinctCount ?? 0;
-
-        const topValuesResult = await pool
-            .request()
-            .input('topN', toSqlInt(topN, 20, 1, 1000))
-            .query<{ Value: string | number; Count: number }>(`
-                SELECT TOP (@topN) ${value} AS Value, COUNT(*) AS [Count]
-                FROM ${table}
-                WHERE ${col} IS NOT NULL
-                GROUP BY ${value}
-                ORDER BY COUNT(*) DESC
-            `);
-        const topValues: ValueCount[] = topValuesResult.recordset.map((row) => ({
-            value: String(row.Value),
-            count: row.Count,
-        }));
-
+        const { totalRows, nullCount, distinctCount } = await readCounts(pool, table, col, value);
         const type = dataType.toLowerCase();
         const data: ColumnDistribution = {
             schema: schemaName,
@@ -185,11 +176,10 @@ export async function getColumnDistribution(
             nullCount,
             nullPercentage: totalRows > 0 ? (nullCount / totalRows) * 100 : 0,
             distinctCount,
-            topValues,
+            topValues: await readTopValues(pool, table, col, value, topN),
             numericStats: NUMERIC_TYPES.has(type) ? await readNumericStats(pool, table, col) : null,
             stringStats: STRING_TYPES.has(type) ? await readStringStats(pool, table, value, distinctCount) : null,
         };
-
         return { success: true, data };
     } catch (err) {
         return mapSqlError(err);

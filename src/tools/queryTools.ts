@@ -4,8 +4,27 @@ import { mapSqlError } from '../utils/errorMapper';
 import { serializeRow } from '../utils/serialize';
 import { validateQuery } from '../utils/sqlValidator';
 
+/** Column names from the driver metadata, or from the first row when there is none. */
+export function columnNames(recordset: { columns?: object; [index: number]: object | undefined; length: number }): string[] {
+    if (recordset.columns && Object.keys(recordset.columns).length > 0) return Object.keys(recordset.columns);
+    return recordset.length > 0 && recordset[0] ? Object.keys(recordset[0]) : [];
+}
+
+/** The longest prefix of rows whose JSON fits in maxBytes (binary search). */
+export function fitRows<T>(rows: T[], maxBytes: number): T[] {
+    const size = (n: number) => Buffer.byteLength(JSON.stringify(rows.slice(0, n)), 'utf-8');
+    if (size(rows.length) <= maxBytes) return rows;
+    let lo = 0;
+    let hi = rows.length;
+    while (lo < hi) {
+        const mid = Math.floor((lo + hi + 1) / 2);
+        if (size(mid) <= maxBytes) lo = mid;
+        else hi = mid - 1;
+    }
+    return rows.slice(0, lo);
+}
+
 export async function executeReadQuery(sqlQuery: string): Promise<ToolResult> {
-    // Validate the query
     const validation = validateQuery(sqlQuery);
     if (!validation.valid) {
         return {
@@ -21,52 +40,20 @@ export async function executeReadQuery(sqlQuery: string): Promise<ToolResult> {
 
     try {
         const pool = await getPool();
-        const config = getConfig();
-        const queryToRun = validation.sanitizedQuery!;
-
-        const result = await pool.request().query(queryToRun);
-
-        const columns = result.recordset.columns
-            ? Object.keys(result.recordset.columns)
-            : result.recordset.length > 0
-                ? Object.keys(result.recordset[0])
-                : [];
-
+        const result = await pool.request().query(validation.sanitizedQuery!);
         const rows = result.recordset.map(serializeRow);
+        const finalRows = fitRows(rows, getConfig().payloadMaxBytes);
+        const truncated = finalRows.length < rows.length;
 
-        // Check payload size and truncate if needed
-        let truncated = false;
-        let finalRows = rows;
-        const payload = JSON.stringify(rows);
-
-        if (Buffer.byteLength(payload, 'utf-8') > config.payloadMaxBytes) {
-            // Binary search for the max number of rows that fit
-            let lo = 0;
-            let hi = rows.length;
-            while (lo < hi) {
-                const mid = Math.floor((lo + hi + 1) / 2);
-                if (Buffer.byteLength(JSON.stringify(rows.slice(0, mid)), 'utf-8') <= config.payloadMaxBytes) {
-                    lo = mid;
-                } else {
-                    hi = mid - 1;
-                }
-            }
-            finalRows = rows.slice(0, lo);
-            truncated = true;
-        }
-
-        const data: QueryResult = {
-            columns,
+        const data: QueryResult & { warning?: string } = {
+            columns: columnNames(result.recordset),
             rows: finalRows,
             rowCount: finalRows.length,
             truncated,
         };
-
         if (truncated) {
-            (data as QueryResult & { warning: string }).warning =
-                'Result truncated due to size limits. Please refine your query with more specific WHERE clauses or fewer columns.';
+            data.warning = 'Result truncated due to size limits. Please refine your query with more specific WHERE clauses or fewer columns.';
         }
-
         return { success: true, data };
     } catch (err) {
         return mapSqlError(err, sqlQuery);

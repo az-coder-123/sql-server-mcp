@@ -76,7 +76,7 @@ the user's explicit approval.
 | Docs-only exemption | None: docs follow mode B too | README is the user manual for tool safety and configuration | `core/git-integration.md` |
 | CI | None: the local gate in 1.6 is the evidence | No CI is configured; the gate needs no database | `core/verification.md` |
 | Intake confirmation | Wait for confirmation (default) | Core default | `core/workflow.md §1` |
-| Size limits | File < 250 lines (checked by `tests/fileSize.test.ts`), function ≤ 50 lines (default) | Core default | `core/code-standards.md` |
+| Size limits | File < 250 lines (`tests/fileSize.test.ts`), function ≤ 50 lines (`tests/functionSize.test.ts`; test files exempt: `describe` callbacks are grouping blocks) | Core default | `core/code-standards.md` |
 | Commit message language | English (mandatory) | Maintainer's decision; matches the history and outside contributors | `core/git-integration.md` |
 | Code comment language | English (mandatory): comments, JSDoc, log and error messages in code | Maintainer's decision; public repository with outside contributors | `core/code-standards.md` |
 | Project language | English only in every tracked file: code, comments, docs, test data, commits, PR text | Maintainer's decision; public repository | |
@@ -97,7 +97,7 @@ Default list (`core/workflow.md §2`) plus:
 | Read-only query validator | `src/utils/sqlValidator.ts` | Any change adds a bypass test to `tests/sqlValidator.test.ts` that fails on the old code |
 | Inlined SQL values | `src/utils/sqlQuote.ts`, `src/tools/*.ts` | Values reach SQL only via `request.input()` or these helpers; hostile-input test in `tests/sqlInjection.test.ts` |
 | Tool annotations | `src/toolAnnotations.ts` | A tool that writes is listed here in the same commit that adds it |
-| HTTP exposure | `src/http.ts`, `src/index.ts`, `src/utils/httpAuth.ts`, `rest-wrapper.js` | Loopback default, auth required off loopback, Host validation: changes run the HTTP smoke (stack §3) |
+| HTTP exposure | `src/http.ts`, `src/httpSessions.ts`, `src/index.ts`, `src/utils/httpAuth.ts`, `rest-wrapper.js` | Loopback default, auth required off loopback, Host validation: changes run the HTTP smoke (stack §3) |
 | Credentials | `.vscode/`, `.env*`, docs | No real passwords or hosts; examples use placeholders |
 
 ### 1.6 Quality gates
@@ -162,17 +162,17 @@ Docs entry points: `README.md` (users), `docs/README.md` (index).
 ### Architecture
 
 - `src/index.ts`: entry; loads env, picks transport (`MCP_TRANSPORT`), startup database check, shutdown.
-- `src/http.ts`: `resolveHttpConfig()` (env → settings, refuses unauthenticated public binds) and `createHttpApp()` (Host validation, API key, one transport + server per session, idle sweep).
-- `src/server.ts`: `createMcpServer()`: server name, version, instructions; calls each `src/registry/<group>.ts`.
-- `src/registry/<group>.ts`: `register<Group>Tools(server)`: zod input schemas, annotations, handler call; `formatResult.ts` maps `ToolResult` to MCP content.
+- `src/http.ts`: `resolveHttpConfig()` (env → settings, refuses unauthenticated public binds) and `createHttpApp()` (Host validation, API key, routes); `src/httpSessions.ts`: one transport + server per session, idle sweep.
+- `src/server.ts`: `createMcpServer()`: server name, version, instructions; registers every entry of the `src/registry/<group>.ts` arrays.
+- `src/registry/<group>.ts`: `<group>Tools` array of `tool(name, { description, inputSchema }, handler)` entries (`tool.ts` adds the annotations); `formatResult.ts` maps `ToolResult` to MCP content.
 - `src/toolAnnotations.ts`: which tools write or are destructive; others default to read-only.
-- `src/tools/<area>Tools.ts`: handlers; one async function per tool returning `ToolResult`. Helpers without a tool live beside them (`apiEndpoints.ts`, `tableDocumentation.ts`, `tableDefinition.ts`, `diagramGenerators.ts`, `dataQualityMetrics.ts`).
+- `src/tools/<area>Tools.ts`: handlers; one async function per tool returning `ToolResult`. Helpers without a tool live beside them (e.g. `apiEndpoints.ts`, `alterScripts.ts`, `foreignKeyCycles.ts`). Long SQL is a module-level constant or builder function, not inline in the handler.
 - `src/types/<area>.ts`: shared types; import them from `src/types`.
 - `src/config/database.ts`: single `mssql` pool (`readOnlyIntent`), startup check, connection error hints.
-- `src/utils/`: `sqlValidator` (read-only query guard), `sqlQuote` (quoting), `errorMapper`, `httpAuth`, `serialize`, `diffMaps`.
-- mssql returns `bit` columns as booleans: never compare them with `0`/`1` (`tests/sqlLint.test.ts`). Identifiers cannot be bound: verify against the catalog, then `quoteIdentifier`; never write `[@param]`.
+- `src/utils/`: `sqlValidator` (read-only query guard), `sqlQuote` (quoting, `objectIdSql`), `toolResult` (`toolError`), `errorMapper`, `httpAuth`, `serialize`, `diffMaps`.
+- mssql returns `bit` columns as booleans: never compare them with `0`/`1` (`tests/sqlLint.test.ts`). Identifiers cannot be bound: verify against the catalog, then `quoteIdentifier`; never write `[@param]` or `[${value}]`. Resolve names with `objectIdSql()` (QUOTENAME on both parts); `SCHEMA_NAME()` takes a schema id, not an object id (all in `tests/sqlLint.test.ts`).
 - `src/cache/schemaCache.ts`: metadata cache (TTL `SCHEMA_CACHE_TTL_SECONDS`).
-- New tool: handler in `src/tools/`, registration in the matching `src/registry/<group>.ts`, annotation row if it writes, README row.
+- New tool: handler in `src/tools/`, a `tool(...)` entry in the matching `src/registry/<group>.ts`, annotation row if it writes, README row.
 
 ### Documentation map
 
@@ -180,7 +180,7 @@ Docs entry points: `README.md` (users), `docs/README.md` (index).
 - Index: `docs/README.md` (task → read first → read when needed).
 - Guides, one topic each: `client-setup.md`, `http-transport.md`, `database-restore.md`, `rest-wrapper.md`.
 - Owners: tool list, variables and security model live only in `README.md`; guides link to them.
-- Lessons: `docs/lessons-learned/` (created with the first lesson).
+- Lessons: `docs/lessons-learned/` (`catalog-sql.md`: T-SQL in tools).
 
 ### Deferred register
 
@@ -188,7 +188,6 @@ Docs entry points: `README.md` (users), `docs/README.md` (index).
 |---|---|
 | Add ESLint enforcing core and stack code rules; then set "Lint on edit" | Separate change; needs rule tuning on existing code |
 | Remove the leaked `sa` password from git history and rotate it | Needs a force-push and the maintainer's decision |
-| Function size: several tool handlers still exceed 50 lines (e.g. `getDataProfile`, `createEntityRelationshipDiagram`) | Split per handler when it is next changed; files are already within limits |
 
 ## Part 3 — Knowledge base and contextual workflows
 

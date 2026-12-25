@@ -2,6 +2,7 @@ import { getPool } from '../config/database';
 import { ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
 import { quoteIdentifier, quoteNString } from '../utils/sqlQuote';
+import { toolError } from '../utils/toolResult';
 
 /**
  * Backup a SQL Server database to a .bak file
@@ -22,14 +23,7 @@ export async function backupDatabase(
             .query('SELECT name FROM sys.databases WHERE name = @dbName');
 
         if (dbCheck.recordset.length === 0) {
-            return {
-                success: false,
-                error: {
-                    errorCode: 'DATABASE_NOT_FOUND',
-                    message: `Database '${databaseName}' does not exist.`,
-                    suggestion: 'Check the database name or use list_databases to see available databases.',
-                },
-            };
+            return toolError('DATABASE_NOT_FOUND', `Database '${databaseName}' does not exist.`, 'Check the database name or use list_databases to see available databases.');
         }
 
         // Build BACKUP command (values are quoted: BACKUP does not accept bound parameters here)
@@ -101,14 +95,7 @@ export async function getBackupHeader(backupPath: string): Promise<ToolResult> {
             .query(`RESTORE HEADERONLY FROM DISK = ${quoteNString(backupPath)}`);
 
         if (result.recordset.length === 0) {
-            return {
-                success: false,
-                error: {
-                    errorCode: 'NO_BACKUP_FOUND',
-                    message: 'No backup sets found in the specified file.',
-                    suggestion: 'Verify the backup file path is correct.',
-                },
-            };
+            return toolError('NO_BACKUP_FOUND', 'No backup sets found in the specified file.', 'Verify the backup file path is correct.');
         }
 
         const backups = result.recordset.map((row: Record<string, unknown>) => ({
@@ -134,48 +121,39 @@ export async function getBackupHeader(backupPath: string): Promise<ToolResult> {
     }
 }
 
+/** The 50 most recent backups, optionally of one database (bound as @dbName). */
+const backupsSql = (byDatabase: boolean) => `
+    SELECT TOP 50
+        bs.database_name AS databaseName,
+        bs.backup_set_id AS backupSetId,
+        CASE bs.type
+            WHEN 'D' THEN 'Full'
+            WHEN 'I' THEN 'Differential'
+            WHEN 'L' THEN 'Transaction Log'
+            ELSE bs.type
+        END AS backupType,
+        bs.backup_start_date AS backupStartDate,
+        bs.backup_finish_date AS backupFinishDate,
+        ROUND(bs.backup_size / 1024 / 1024, 2) AS backupSizeMB,
+        ROUND(bs.compressed_backup_size / 1024 / 1024, 2) AS compressedSizeMB,
+        bmf.physical_device_name AS physicalDeviceName,
+        bs.name AS backupName,
+        bs.description AS description
+    FROM msdb.dbo.backupset bs
+    INNER JOIN msdb.dbo.backupmediafamily bmf ON bs.media_set_id = bmf.media_set_id${byDatabase ? '\n    WHERE bs.database_name = @dbName' : ''}
+    ORDER BY bs.backup_start_date DESC`;
+
 /**
  * List all backup devices and recent backups for a database
  */
 export async function listBackups(databaseName?: string): Promise<ToolResult> {
     try {
         const pool = await getPool();
-
-        let query = `
-            SELECT TOP 50
-                bs.database_name AS databaseName,
-                bs.backup_set_id AS backupSetId,
-                CASE bs.type
-                    WHEN 'D' THEN 'Full'
-                    WHEN 'I' THEN 'Differential'
-                    WHEN 'L' THEN 'Transaction Log'
-                    ELSE bs.type
-                END AS backupType,
-                bs.backup_start_date AS backupStartDate,
-                bs.backup_finish_date AS backupFinishDate,
-                ROUND(bs.backup_size / 1024 / 1024, 2) AS backupSizeMB,
-                ROUND(bs.compressed_backup_size / 1024 / 1024, 2) AS compressedSizeMB,
-                bmf.physical_device_name AS physicalDeviceName,
-                bs.name AS backupName,
-                bs.description AS description
-            FROM msdb.dbo.backupset bs
-            INNER JOIN msdb.dbo.backupmediafamily bmf 
-                ON bs.media_set_id = bmf.media_set_id
-        `;
-
-        if (databaseName) {
-            query += ` WHERE bs.database_name = @dbName`;
-        }
-
-        query += ` ORDER BY bs.backup_start_date DESC`;
-
         const request = pool.request();
         if (databaseName) {
             request.input('dbName', databaseName);
         }
-
-        const result = await request.query(query);
-
+        const result = await request.query(backupsSql(Boolean(databaseName)));
         return {
             success: true,
             data: {

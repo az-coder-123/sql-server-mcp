@@ -1,4 +1,3 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import { listConstraints } from '../tools/constraintTools';
@@ -9,39 +8,37 @@ import { searchTables } from '../tools/searchTools';
 import { getServerInfo } from '../tools/serverInfoTools';
 import { listStoredProcedures } from '../tools/storedProcedureTools';
 import { getViewDefinition } from '../tools/viewTools';
-import { annotationsFor } from '../toolAnnotations';
 import { formatResult } from './formatResult';
+import { tool, ToolDefinition } from './tool';
 
 /** Schema and object exploration. */
-export function registerExplorationTools(server: McpServer): void {
-    server.registerTool(
+export const explorationTools: ToolDefinition[] = [
+    tool(
         'list_databases',
-        { description: 'List all user-accessible databases on SQL Server instance', annotations: annotationsFor('list_databases') },
+        { description: 'List all user-accessible databases on SQL Server instance' },
         async () => formatResult(await listDatabases())
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'list_schemas',
-        { description: 'List all schemas in database with table and view counts', annotations: annotationsFor('list_schemas') },
+        { description: 'List all schemas in database with table and view counts' },
         async () => formatResult(await listSchemas())
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'list_tables',
         {
-            annotations: annotationsFor('list_tables'),
             description: 'List all tables and views in a database schema',
             inputSchema: z.object({
                 schema: z.string().optional().describe('Schema name (default: dbo)'),
             }),
         },
         async ({ schema }) => formatResult(await listTables(schema))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'describe_table',
         {
-            annotations: annotationsFor('describe_table'),
             description: 'Get column details (name, type, PK, description) for a table',
             inputSchema: z.object({
                 tableName: z.string().describe('Name of the table to describe'),
@@ -50,12 +47,11 @@ export function registerExplorationTools(server: McpServer): void {
         },
         async ({ tableName, schema }) =>
             formatResult(await describeTable(tableName, schema))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'get_table_relationships',
         {
-            annotations: annotationsFor('get_table_relationships'),
             description: 'Get foreign key relationships for a table (helps with JOINs)',
             inputSchema: z.object({
                 tableName: z.string().describe('Name of the table'),
@@ -64,12 +60,11 @@ export function registerExplorationTools(server: McpServer): void {
         },
         async ({ tableName, schema }) =>
             formatResult(await getTableRelationships(tableName, schema))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'search_tables',
         {
-            annotations: annotationsFor('search_tables'),
             description: 'Search for tables/columns/descriptions matching a keyword',
             inputSchema: z.object({
                 keyword: z
@@ -78,12 +73,11 @@ export function registerExplorationTools(server: McpServer): void {
             }),
         },
         async ({ keyword }) => formatResult(await searchTables(keyword))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'get_view_definition',
         {
-            annotations: annotationsFor('get_view_definition'),
             description: 'Get the SQL definition of a view along with referenced tables',
             inputSchema: z.object({
                 viewName: z.string().describe('Name of the view'),
@@ -92,25 +86,23 @@ export function registerExplorationTools(server: McpServer): void {
         },
         async ({ viewName, schema }) =>
             formatResult(await getViewDefinition(viewName, schema))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'list_constraints',
         {
-            annotations: annotationsFor('list_constraints'),
-            description: 'List all constraints (PK, FK, Unique, Check) for a table or all tables',
+            description: 'List all constraints (PK, FK, Unique, Check, Default) with their columns, for a table or all tables',
             inputSchema: z.object({
                 tableName: z.string().optional().describe('Optional table name to filter constraints'),
                 schema: z.string().optional().describe('Schema name (default: dbo)'),
             }),
         },
         async ({ tableName, schema }) => formatResult(await listConstraints(tableName, schema))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'list_stored_procedures',
         {
-            annotations: annotationsFor('list_stored_procedures'),
             description: 'List all stored procedures and functions with parameters',
             inputSchema: z.object({
                 schema: z
@@ -120,12 +112,11 @@ export function registerExplorationTools(server: McpServer): void {
             }),
         },
         async ({ schema }) => formatResult(await listStoredProcedures(schema))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'get_procedure_definition',
         {
-            annotations: annotationsFor('get_procedure_definition'),
             description: 'Get the full SQL definition of a stored procedure or function',
             inputSchema: z.object({
                 procedureName: z.string().describe('Name of the stored procedure or function'),
@@ -134,11 +125,11 @@ export function registerExplorationTools(server: McpServer): void {
         },
         async ({ procedureName, schema }) =>
             formatResult(await getProcedureDefinition(procedureName, schema))
-    );
+    ),
 
-    server.registerTool(
+    tool(
         'get_server_info',
-        { description: 'Get SQL Server information including version, edition, and status', annotations: annotationsFor('get_server_info') },
+        { description: 'Get SQL Server information including version, edition, and status' },
         async () => formatResult(await getServerInfo())
-    );
-}
+    ),
+];

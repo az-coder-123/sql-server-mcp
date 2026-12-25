@@ -3,80 +3,82 @@ import { ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
 import { quoteNString } from '../utils/sqlQuote';
 
+/** OBJECT_ID of the table, its schema and name quoted as N'' literals. */
+const tableId = (schema: string, table: string) => `OBJECT_ID(QUOTENAME(${quoteNString(schema)}) + '.' + QUOTENAME(${quoteNString(table)}))`;
+
+/** Views, procedures, functions and triggers whose definition references the table. */
+const dependentObjectsSql = (id: string) => `
+    SELECT DISTINCT
+        SCHEMA_NAME(o.schema_id) AS referencingSchema,
+        o.name AS referencingObject,
+        o.type_desc AS objectType,
+        sed.referenced_entity_name AS referencedEntity
+    FROM sys.sql_expression_dependencies sed
+    INNER JOIN sys.objects o ON sed.referencing_id = o.object_id
+    WHERE sed.referenced_id = ${id}
+    ORDER BY o.type_desc, o.name`;
+
+/** One row per column of each foreign key that references the table. */
+const foreignKeysSql = (id: string) => `
+    SELECT
+        OBJECT_NAME(fk.parent_object_id) AS dependentTable,
+        COL_NAME(fkc.parent_object_id, fkc.parent_column_id) AS dependentColumn,
+        fk.name AS constraintName,
+        fk.delete_referential_action_desc AS onDelete,
+        fk.update_referential_action_desc AS onUpdate
+    FROM sys.foreign_keys fk
+    INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
+    WHERE fk.referenced_object_id = ${id}`;
+
+/** One row per foreign key that references the table. */
+const referencingTablesSql = (id: string) => `
+    SELECT
+        OBJECT_NAME(fk.parent_object_id) AS referencingTable,
+        OBJECT_SCHEMA_NAME(fk.parent_object_id) AS referencingSchema,
+        fk.name AS constraintName,
+        fk.delete_referential_action_desc AS cascadeAction
+    FROM sys.foreign_keys fk
+    WHERE fk.referenced_object_id = ${id}`;
+
+type Row = Record<string, unknown>;
+
+/** Weighted score: view 2, procedure 3, referencing foreign key 5; above 10 Medium, above 20 High. */
+function scoreImpact(dependentObjects: Row[], referencingTables: Row[]) {
+    const dependentViews = dependentObjects.filter((o) => o.objectType === 'VIEW').length;
+    const dependentStoredProcedures = dependentObjects.filter((o) => o.objectType === 'SQL_STORED_PROCEDURE').length;
+    const foreignKeyReferences = referencingTables.length;
+    const impactScore = dependentViews * 2 + dependentStoredProcedures * 3 + foreignKeyReferences * 5;
+    const riskLevel = impactScore > 20 ? 'High' : impactScore > 10 ? 'Medium' : 'Low';
+    return { riskLevel, impactScore, dependentViews, dependentStoredProcedures, foreignKeyReferences };
+}
+
 /**
  * Analyze impact of schema changes (dependency impact analysis)
  */
-export async function analyzeSchemaChangeImpact(
-    schema: string = 'dbo',
-    tableName: string
-): Promise<ToolResult> {
+export async function analyzeSchemaChangeImpact(schema: string = 'dbo', tableName: string): Promise<ToolResult> {
     try {
         const pool = await getPool();
-
-        // Find all objects that depend on this table
-        const dependentObjects = await pool.request().query(`
-            SELECT 
-                OBJECT_SCHEMA_NAME(referencing_id) AS referencingSchema,
-                OBJECT_NAME(referencing_id) AS referencingObject,
-                o.type_desc AS objectType,
-                sed.referenced_entity_name AS referencedEntity
-            FROM sys.sql_expression_dependencies sed
-            INNER JOIN sys.objects o ON sed.referencing_id = o.object_id
-            WHERE sed.referenced_entity_name = ${quoteNString(tableName)}
-                AND OBJECT_SCHEMA_NAME(referencing_id) = ${quoteNString(schema)}
-            ORDER BY o.type_desc, OBJECT_NAME(referencing_id)
-        `);
-
-        // Find foreign key dependencies
-        const foreignKeys = await pool.request().query(`
-            SELECT 
-                OBJECT_NAME(fk.parent_object_id) AS dependentTable,
-                COL_NAME(fkc.parent_object_id, fkc.parent_column_id) AS dependentColumn,
-                fk.name AS constraintName,
-                fk.delete_referential_action_desc AS onDelete,
-                fk.update_referential_action_desc AS onUpdate
-            FROM sys.foreign_keys fk
-            INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
-            WHERE OBJECT_NAME(fk.referenced_object_id) = ${quoteNString(tableName)}
-                AND OBJECT_SCHEMA_NAME(fk.referenced_object_id) = ${quoteNString(schema)}
-        `);
-
-        // Find tables that reference this table (reverse FK)
-        const referencingTables = await pool.request().query(`
-            SELECT 
-                OBJECT_NAME(fk.parent_object_id) AS referencingTable,
-                OBJECT_SCHEMA_NAME(fk.parent_object_id) AS referencingSchema,
-                fk.name AS constraintName,
-                fk.delete_referential_action_desc AS cascadeAction
-            FROM sys.foreign_keys fk
-            WHERE OBJECT_NAME(fk.referenced_object_id) = ${quoteNString(tableName)}
-                AND OBJECT_SCHEMA_NAME(fk.referenced_object_id) = ${quoteNString(schema)}
-        `);
-
-        // Calculate impact score
-        const viewCount = dependentObjects.recordset.filter((o: Record<string, unknown>) => o.objectType === 'VIEW').length;
-        const spCount = dependentObjects.recordset.filter((o: Record<string, unknown>) => o.objectType === 'SQL_STORED_PROCEDURE').length;
-        const fkCount = referencingTables.recordset.length;
-        
-        const impactScore = (viewCount * 2) + (spCount * 3) + (fkCount * 5);
-        const riskLevel = impactScore > 20 ? 'High' : impactScore > 10 ? 'Medium' : 'Low';
-
+        const id = tableId(schema, tableName);
+        const run = async (sql: string) => (await pool.request().query<Row>(sql)).recordset;
+        const dependentObjects = await run(dependentObjectsSql(id));
+        const foreignKeys = await run(foreignKeysSql(id));
+        const referencingTables = await run(referencingTablesSql(id));
+        const impact = scoreImpact(dependentObjects, referencingTables);
         return {
             success: true,
             data: {
                 schema,
                 tableName,
-                impactAnalysis: {
-                    riskLevel,
-                    impactScore,
-                    dependentViews: viewCount,
-                    dependentStoredProcedures: spCount,
-                    foreignKeyReferences: fkCount,
-                },
-                dependentObjects: dependentObjects.recordset,
-                foreignKeys: foreignKeys.recordset,
-                referencingTables: referencingTables.recordset,
-                recommendations: generateChangeRecommendations(riskLevel, viewCount, spCount, fkCount),
+                impactAnalysis: impact,
+                dependentObjects,
+                foreignKeys,
+                referencingTables,
+                recommendations: generateChangeRecommendations(
+                    impact.riskLevel,
+                    impact.dependentViews,
+                    impact.dependentStoredProcedures,
+                    impact.foreignKeyReferences
+                ),
             },
         };
     } catch (err) {
