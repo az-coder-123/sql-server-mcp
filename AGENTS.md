@@ -111,7 +111,7 @@ Lint on edit: `none`
 ```text
 npm ci
 npm run typecheck
-npm test                       # unit + protocol tests (no database needed)
+npm run test:coverage          # unit + protocol tests (no database needed); fails below the vitest.config.ts thresholds
 npm run build
 npm run smoke:stdio            # stdout carries JSON-RPC only; tools/list non-empty
 npm audit --omit=dev           # high/critical block

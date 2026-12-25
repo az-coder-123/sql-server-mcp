@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "smoke:stdio": "node scripts/smoke-stdio.mjs"
+    "smoke:stdio": "node scripts/smoke-stdio.mjs",
+    "test:coverage": "vitest run --coverage"
   },
   "repository": {
     "type": "git",
@@ -49,6 +50,7 @@
     "@types/express": "^5.0.6",
     "@types/mssql": "^9.1.9",
     "@types/node": "^25.5.0",
+    "@vitest/coverage-v8": "^4.1.12",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.0"
