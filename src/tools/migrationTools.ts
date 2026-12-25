@@ -89,9 +89,26 @@ export async function createMigrationScripts(
     }
 }
 
+interface DefinitionColumn {
+    column_name: string;
+    data_type: string;
+    is_nullable: boolean;
+    default_value: string | null;
+    pk_name: string | null;
+    identity_spec: string | null;
+}
+
+interface DefinitionForeignKey {
+    fk_name: string;
+    fk_col: string;
+    ref_schema: string;
+    ref_table: string;
+    ref_col: string;
+}
+
+/** CREATE TABLE for the live table: columns, IDENTITY, defaults, one table-level PK and grouped FKs. */
 async function getTableDefinition(pool: any, schema: string, table: string): Promise<string> {
-    // Get columns
-    const columnsResult = await pool
+    const columnsResult: { recordset: DefinitionColumn[] } = await pool
         .request()
         .input('schema', schema)
         .input('table', table)
@@ -99,7 +116,7 @@ async function getTableDefinition(pool: any, schema: string, table: string): Pro
         SELECT
             c.name AS column_name,
             UPPER(t.name) +
-                CASE 
+                CASE
                     WHEN t.name IN ('varchar', 'char', 'varbinary', 'binary') THEN '(' +
                         CASE WHEN c.max_length = -1 THEN 'MAX' ELSE CAST(c.max_length AS VARCHAR(10)) END + ')'
                     -- max_length is in bytes; nvarchar/nchar store 2 bytes per character
@@ -112,44 +129,21 @@ async function getTableDefinition(pool: any, schema: string, table: string): Pro
                 END AS data_type,
             c.is_nullable,
             dc.definition AS default_value,
-            ic.index_id AS is_primary_key
+            CASE WHEN ic.column_id IS NOT NULL THEN i.name END AS pk_name,
+            CASE WHEN idc.column_id IS NOT NULL
+                 THEN 'IDENTITY(' + CAST(idc.seed_value AS VARCHAR(40)) + ',' + CAST(idc.increment_value AS VARCHAR(40)) + ')'
+            END AS identity_spec
         FROM sys.columns c
         INNER JOIN sys.types t ON c.user_type_id = t.user_type_id
         LEFT JOIN sys.default_constraints dc ON c.default_object_id = dc.object_id
+        LEFT JOIN sys.identity_columns idc ON idc.object_id = c.object_id AND idc.column_id = c.column_id
         LEFT JOIN sys.indexes i ON i.object_id = c.object_id AND i.is_primary_key = 1
         LEFT JOIN sys.index_columns ic ON i.object_id = ic.object_id AND i.index_id = ic.index_id AND ic.column_id = c.column_id
         WHERE c.object_id = OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@table))
         ORDER BY c.column_id
     `);
 
-    let columnsSql = columnsResult.recordset
-        .map(
-            (col: {
-                column_name: string;
-                data_type: string;
-                is_nullable: number;
-                default_value: string | null;
-                is_primary_key: number | null;
-            }) => {
-                let sql = `    ${quoteIdentifier(col.column_name)} ${col.data_type}`;
-                if (col.is_nullable === 0) {
-                    sql += ' NOT NULL';
-                } else {
-                    sql += ' NULL';
-                }
-                if (col.default_value) {
-                    sql += ` CONSTRAINT ${quoteIdentifier(`DF_${table}_${col.column_name}`)} DEFAULT ${col.default_value}`;
-                }
-                if (col.is_primary_key) {
-                    sql += ' PRIMARY KEY';
-                }
-                return sql;
-            }
-        )
-        .join(',\n');
-
-    // Get foreign keys
-    const fksResult = await pool
+    const fksResult: { recordset: DefinitionForeignKey[] } = await pool
         .request()
         .input('schema', schema)
         .input('table', table)
@@ -163,25 +157,39 @@ async function getTableDefinition(pool: any, schema: string, table: string): Pro
         FROM sys.foreign_keys fk
         INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
         WHERE fkc.parent_object_id = OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@table))
-        ORDER BY fk.name
+        ORDER BY fk.name, fkc.constraint_column_id
     `);
 
-    const fksSql = fksResult.recordset.map(
-        (fk: {
-            fk_name: string;
-            fk_col: string;
-            ref_schema: string;
-            ref_table: string;
-            ref_col: string;
-        }) =>
-            `    CONSTRAINT ${quoteIdentifier(fk.fk_name)} FOREIGN KEY (${quoteIdentifier(fk.fk_col)}) REFERENCES ${qualified(fk.ref_schema, fk.ref_table)} (${quoteIdentifier(fk.ref_col)})`
-    );
+    // mssql returns bit columns as booleans.
+    const lines = columnsResult.recordset.map((col) => {
+        const parts = [quoteIdentifier(col.column_name), col.data_type];
+        if (col.identity_spec) {
+            parts.push(col.identity_spec);
+        }
+        parts.push(col.is_nullable ? 'NULL' : 'NOT NULL');
+        if (col.default_value) {
+            parts.push(`CONSTRAINT ${quoteIdentifier(`DF_${table}_${col.column_name}`)} DEFAULT ${col.default_value}`);
+        }
+        return `    ${parts.join(' ')}`;
+    });
 
-    if (fksSql.length > 0) {
-        columnsSql += ',\n' + fksSql.join(',\n');
+    const pkColumns = columnsResult.recordset.filter((col) => col.pk_name);
+    if (pkColumns.length > 0) {
+        const keys = pkColumns.map((col) => quoteIdentifier(col.column_name)).join(', ');
+        lines.push(`    CONSTRAINT ${quoteIdentifier(pkColumns[0].pk_name!)} PRIMARY KEY (${keys})`);
     }
 
-    return `CREATE TABLE ${qualified(schema, table)} (\n${columnsSql}\n);`;
+    const foreignKeys = new Map<string, DefinitionForeignKey[]>();
+    for (const fk of fksResult.recordset) {
+        foreignKeys.set(fk.fk_name, [...(foreignKeys.get(fk.fk_name) ?? []), fk]);
+    }
+    for (const [name, cols] of foreignKeys) {
+        const own = cols.map((c) => quoteIdentifier(c.fk_col)).join(', ');
+        const referenced = cols.map((c) => quoteIdentifier(c.ref_col)).join(', ');
+        lines.push(`    CONSTRAINT ${quoteIdentifier(name)} FOREIGN KEY (${own}) REFERENCES ${qualified(cols[0].ref_schema, cols[0].ref_table)} (${referenced})`);
+    }
+
+    return `CREATE TABLE ${qualified(schema, table)} (\n${lines.join(',\n')}\n);`;
 }
 
 function qualified(schema: string, name: string): string {

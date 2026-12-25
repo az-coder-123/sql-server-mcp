@@ -27,8 +27,9 @@ describe('createMigrationScripts', () => {
             sql.includes('sys.foreign_keys')
                 ? [{ fk_name: 'FK_Orders_Customers', fk_col: 'CustomerId', ref_schema: 'dbo', ref_table: 'Customers', ref_col: 'Id' }]
                 : [
-                      { column_name: 'Id', data_type: 'INT', is_nullable: 0, default_value: null, is_primary_key: 1 },
-                      { column_name: 'Note]x', data_type: 'NVARCHAR(50)', is_nullable: 1, default_value: "('n/a')", is_primary_key: null },
+                      // mssql returns bit columns as booleans
+                      { column_name: 'Id', data_type: 'INT', is_nullable: false, default_value: null, pk_name: 'PK_Orders', identity_spec: 'IDENTITY(1,1)' },
+                      { column_name: 'Note]x', data_type: 'NVARCHAR(50)', is_nullable: true, default_value: "('n/a')", pk_name: null, identity_spec: null },
                   ];
         const [script] = await scripts([change({ tableName: 'Orders', changeType: 'added' })]);
 
@@ -39,8 +40,9 @@ describe('createMigrationScripts', () => {
             [
                 '-- Create table dbo.Orders',
                 'CREATE TABLE [dbo].[Orders] (',
-                '    [Id] INT NOT NULL PRIMARY KEY,',
+                '    [Id] INT IDENTITY(1,1) NOT NULL,',
                 "    [Note]]x] NVARCHAR(50) NULL CONSTRAINT [DF_Orders_Note]]x] DEFAULT ('n/a'),",
+                '    CONSTRAINT [PK_Orders] PRIMARY KEY ([Id]),',
                 '    CONSTRAINT [FK_Orders_Customers] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customers] ([Id])',
                 ');',
             ].join('\n')
@@ -49,6 +51,26 @@ describe('createMigrationScripts', () => {
         // The table is looked up with bound parameters, and nvarchar lengths are halved (bytes -> chars).
         expect(fakeDb.queries[0].inputs).toEqual({ schema: 'dbo', table: 'Orders' });
         expect(fakeDb.queries[0].sql).toContain('c.max_length / 2');
+    });
+
+    it('emits one table-level constraint for a composite primary key and foreign key', async () => {
+        fakeDb.respond = (sql) =>
+            sql.includes('sys.foreign_keys')
+                ? [
+                      { fk_name: 'FK_Lines_Orders', fk_col: 'OrderId', ref_schema: 'dbo', ref_table: 'Orders', ref_col: 'Id' },
+                      { fk_name: 'FK_Lines_Orders', fk_col: 'Region', ref_schema: 'dbo', ref_table: 'Orders', ref_col: 'Region' },
+                  ]
+                : [
+                      { column_name: 'OrderId', data_type: 'INT', is_nullable: false, default_value: null, pk_name: 'PK_Lines', identity_spec: null },
+                      { column_name: 'Region', data_type: 'CHAR(2)', is_nullable: false, default_value: null, pk_name: 'PK_Lines', identity_spec: null },
+                  ];
+        const [script] = await scripts([change({ tableName: 'Lines', changeType: 'added' })]);
+
+        expect(script.upScript).toContain('    CONSTRAINT [PK_Lines] PRIMARY KEY ([OrderId], [Region]),');
+        expect(script.upScript).toContain(
+            '    CONSTRAINT [FK_Lines_Orders] FOREIGN KEY ([OrderId], [Region]) REFERENCES [dbo].[Orders] ([Id], [Region])'
+        );
+        expect(script.upScript.match(/PRIMARY KEY/g)).toHaveLength(1);
     });
 
     it('drops a table with high risk and a manual-only down script', async () => {

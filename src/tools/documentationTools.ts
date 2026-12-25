@@ -71,7 +71,7 @@ export async function generateSchemaDocumentation(
                     .request()
                     .input('schema', schemaName)
                     .input('table', tableName)
-                    .query<{ column: string; type: string; max_length: number; is_nullable: number; default_value: string }>(`
+                    .query<{ column: string; type: string; max_length: number; is_nullable: boolean; default_value: string }>(`
                     SELECT
                         c.name AS [column],
                         UPPER(t.name) + 
@@ -133,7 +133,7 @@ export async function generateSchemaDocumentation(
                         name: colRow.column,
                         dataType: colRow.type,
                         maxLength: colRow.max_length === -1 ? null : colRow.max_length,
-                        isNullable: colRow.is_nullable === 1,
+                        isNullable: Boolean(colRow.is_nullable), // mssql returns bit as boolean
                         isPrimaryKey,
                         isForeignKey,
                         defaultValue: colRow.default_value,
