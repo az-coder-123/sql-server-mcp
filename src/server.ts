@@ -229,6 +229,8 @@ export function createMcpServer(): McpServer {
                     .describe('Optional WHERE clause to filter data'),
                 limit: z
                     .number()
+                    .int()
+                    .positive()
                     .optional()
                     .describe('Maximum number of rows to export (default: 1000)'),
             }),

@@ -1,56 +1,22 @@
 import { getConfig, getPool } from '../config/database';
 import { ExportResult, ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { serializeRow } from '../utils/serialize';
+import { quoteIdentifier, toSqlInt } from '../utils/sqlQuote';
 import { validateQuery } from '../utils/sqlValidator';
-
-/**
- * Serializes special SQL Server data types to JSON-safe values
- */
-function serializeValue(value: unknown): unknown {
-    if (value === null || value === undefined) return value;
-    if (Buffer.isBuffer(value)) return '0x' + value.toString('hex');
-    if (value instanceof Date) return value.toISOString();
-    if (typeof value === 'bigint') return value.toString();
-    if (typeof value === 'object' && 'toString' in value) {
-        const typeName = value.constructor?.name;
-        if (typeName && typeName !== 'Object' && typeName !== 'Array') {
-            return String(value);
-        }
-    }
-    return value;
-}
-
-function serializeRow(row: Record<string, unknown>): Record<string, unknown> {
-    const serialized: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(row)) {
-        serialized[key] = serializeValue(val);
-    }
-    return serialized;
-}
 
 /**
  * Convert row data to CSV format
  */
-function rowToCSV(row: Record<string, unknown>, columns: string[]): string {
-    return columns
-        .map((col) => {
-            const val = row[col];
-            if (val === null || val === undefined) return '';
-            const strVal = String(val);
-            // Escape quotes and wrap in quotes if contains comma, quote, or newline
-            if (strVal.includes(',') || strVal.includes('"') || strVal.includes('\n')) {
-                return '"' + strVal.replace(/"/g, '""') + '"';
-            }
-            return strVal;
-        })
-        .join(',');
+function csvField(value: unknown): string {
+    if (value === null || value === undefined) return '';
+    const text = String(value);
+    // RFC 4180: quote fields containing a delimiter, quote, CR or LF; double inner quotes.
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/**
- * Escape SQL identifiers to prevent SQL injection
- */
-function escapeIdentifier(name: string): string {
-    return `[${name.replace(/\]/g, ']]')}]`;
+function rowToCSV(row: Record<string, unknown>, columns: string[]): string {
+    return columns.map((col) => csvField(row[col])).join(',');
 }
 
 /**
@@ -70,19 +36,22 @@ export async function exportTableData(
 ): Promise<ToolResult> {
     try {
         const schemaName = schema || 'dbo';
-        const maxRows = limit || 1000;
+        const maxRows = toSqlInt(limit, 1000, 1, 100_000);
         const pool = await getPool();
         const config = getConfig();
 
         // Build the query
-        const escapedTableName = escapeIdentifier(tableName);
-        const escapedSchema = escapeIdentifier(schemaName);
+        const escapedTableName = quoteIdentifier(tableName);
+        const escapedSchema = quoteIdentifier(schemaName);
 
         let sqlQuery = `SELECT * FROM ${escapedSchema}.${escapedTableName}`;
 
         if (whereClause) {
             // Validate WHERE clause to prevent injection
-            const validation = validateQuery(`SELECT * FROM table WHERE ${whereClause}`);
+            // Validate exactly the text that will run. The clause is parenthesized and followed by a
+            // newline so a trailing "--" comment cannot swallow the ORDER BY ... FETCH row limit.
+            const filter = `WHERE (${whereClause})\n`;
+            const validation = validateQuery(`SELECT * FROM t ${filter}`);
             if (!validation.valid) {
                 return {
                     success: false,
@@ -93,7 +62,7 @@ export async function exportTableData(
                     },
                 };
             }
-            sqlQuery += ` WHERE ${whereClause}`;
+            sqlQuery += ` ${filter}`;
         }
 
         sqlQuery += ` ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT ${maxRows} ROWS ONLY`;
@@ -124,7 +93,7 @@ export async function exportTableData(
             exportedData = JSON.stringify(rows, null, 2);
         } else {
             // CSV format
-            const header = columns.join(',');
+            const header = columns.map(csvField).join(',');
             const csvRows = rows.map((row) => rowToCSV(row, columns));
             exportedData = [header, ...csvRows].join('\n');
         }

@@ -1,33 +1,8 @@
 import { getConfig, getPool } from '../config/database';
 import { QueryResult, ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { serializeRow } from '../utils/serialize';
 import { validateQuery } from '../utils/sqlValidator';
-
-/**
- * Serializes special SQL Server data types to JSON-safe values.
- */
-function serializeValue(value: unknown): unknown {
-    if (value === null || value === undefined) return value;
-    if (Buffer.isBuffer(value)) return '0x' + value.toString('hex');
-    if (value instanceof Date) return value.toISOString();
-    if (typeof value === 'bigint') return value.toString();
-    if (typeof value === 'object' && 'toString' in value) {
-        // geography, geometry, hierarchyid
-        const typeName = value.constructor?.name;
-        if (typeName && typeName !== 'Object' && typeName !== 'Array') {
-            return String(value);
-        }
-    }
-    return value;
-}
-
-function serializeRow(row: Record<string, unknown>): Record<string, unknown> {
-    const serialized: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(row)) {
-        serialized[key] = serializeValue(val);
-    }
-    return serialized;
-}
 
 export async function executeReadQuery(sqlQuery: string): Promise<ToolResult> {
     // Validate the query
