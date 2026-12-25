@@ -6,7 +6,8 @@ import sql from 'mssql';
 // instances listen only on IPv4, and Node 17+ otherwise tries IPv6 first (ECONNREFUSED / timeouts).
 // Note: this applies process-wide.
 dns.setDefaultResultOrder('ipv4first');
-dotenv.config();
+// quiet: dotenv 17 logs to stdout by default, which corrupts the stdio JSON-RPC stream.
+dotenv.config({ quiet: true });
 
 export interface DatabaseTargetInfo {
     server: string;

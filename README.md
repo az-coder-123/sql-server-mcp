@@ -294,6 +294,7 @@ On startup in HTTP mode the server runs `SELECT 1` against the configured databa
 - By default (when `MCP_HTTP_HOST` is unset) the server binds to **`127.0.0.1` only**, so it is reachable from this machine or through a local reverse proxy (IIS ARR, Nginx, Caddy, Cloudflare Tunnel).
 - To accept remote connections, set `MCP_HTTP_HOST=0.0.0.0` (or a specific interface address). The server then **refuses to start unless `MCP_API_KEY` is set**. If access is already restricted elsewhere (firewall, VPN, authenticating proxy), you can override this with `MCP_ALLOW_UNAUTHENTICATED=true`. Without authentication, anyone who can reach the port can call every tool with the configured `DB_USER`.
 - Set `MCP_API_KEY` to enable built-in authentication (`Authorization: Bearer <key>` or `X-API-Key: <key>`). Unauthenticated requests to `/mcp` receive HTTP `401`.
+- The server validates the `Host` header (DNS rebinding protection, as the MCP specification requires for local servers). When bound to loopback, only `localhost`, `127.0.0.1` and `[::1]` are accepted. Behind a reverse proxy that forwards the public host name (IIS ARR does this by default), list that name in `MCP_HTTP_ALLOWED_HOSTS`, e.g. `MCP_HTTP_ALLOWED_HOSTS=mcp.example.com`; otherwise requests get HTTP `403`.
 - Put the server behind a reverse proxy with **HTTPS** if exposed beyond localhost, and always use a least-privilege read-only SQL login for `DB_USER`.
 
 ---
@@ -559,6 +560,7 @@ All settings are configured via environment variables (or `.env` file):
 | `MCP_HTTP_HOST`            | `127.0.0.1` | HTTP bind host; non-loopback values require `MCP_API_KEY`        |
 | `MCP_API_KEY`              | — (disabled)| HTTP API key (`Authorization: Bearer` or `X-API-Key`)            |
 | `MCP_ALLOW_UNAUTHENTICATED`| `false`     | Allow a non-loopback `MCP_HTTP_HOST` without `MCP_API_KEY`       |
+| `MCP_HTTP_ALLOWED_HOSTS`   | —           | Comma-separated `Host` header names accepted in HTTP mode (DNS rebinding protection); defaults to loopback names when bound to loopback |
 | `MCP_SESSION_IDLE_TIMEOUT_MS` | `1800000` | Close HTTP sessions idle this long (ms); `0` disables           |
 | `DB_CONNECTION_TIMEOUT_MS` | `15000`     | SQL Server connection timeout in milliseconds                    |
 | `QUERY_ROW_LIMIT`          | `100`       | Max rows returned per query (auto-injected)                      |
@@ -579,6 +581,8 @@ This server is designed for **read-only** database access with multiple layers o
 5. **Row limiting:** Automatic `TOP N` injection prevents memory exhaustion
 6. **Payload truncation:** Responses exceeding 1MB are truncated with a warning
 7. **Connection timeout:** 30-second hard timeout on all queries
+
+**Administrative tools.** `backup_database`, `restore_database`, `create_database`, `disconnect_database_users` and `kill_database_sessions` change server state. They only work when `DB_USER` has the matching server permissions; with a `db_datareader`-only login they fail. Every tool carries [MCP tool annotations](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#tool-annotations): these five have `readOnlyHint: false` (all but `create_database` also `destructiveHint: true`), every other tool has `readOnlyHint: true`, so MCP clients can ask for confirmation before running them.
 
 ---
 
