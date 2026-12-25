@@ -25,6 +25,7 @@ vi.mock('../src/config/database', () => ({
 }));
 
 import { backupDatabase, createDatabase, restoreDatabase } from '../src/tools/backupRestoreTools';
+import { disconnectDatabaseUsers } from '../src/tools/databaseConnectionTools';
 import { listTablesAll, searchAcrossDatabases } from '../src/tools/databaseManagementTools';
 import { analyzeNormalizationLevel } from '../src/tools/performanceAnalysisTools';
 import { auditUserPermissions } from '../src/tools/utilityTools';
@@ -115,5 +116,18 @@ describe('SQL built from tool arguments', () => {
         queries.length = 0;
         await auditUserPermissions(PAYLOAD);
         expect(queries[0]).toContain("AND dp.name = N'x''; DROP DATABASE prod; --'");
+    });
+
+    it('returns a structured error instead of throwing for an empty database name', async () => {
+        respond = (sql) => (sql.includes('sys.databases') ? { recordset: [{ name: '', state_desc: 'ONLINE' }] } : { recordset: [] });
+        for (const call of [
+            () => createDatabase(''),
+            () => restoreDatabase('', 'C:\\b\\s.bak'),
+            () => disconnectDatabaseUsers(''),
+        ]) {
+            const result = await call();
+            expect(result.success).toBe(false);
+        }
+        expect(queries.some((q) => q.includes('[]'))).toBe(false);
     });
 });

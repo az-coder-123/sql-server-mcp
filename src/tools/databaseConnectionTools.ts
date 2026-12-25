@@ -169,7 +169,7 @@ export async function disconnectDatabaseUsers(
             },
         };
     } catch (err) {
-        return mapSqlError(err, `ALTER DATABASE ${quoteIdentifier(databaseName)} SET ${mode}`);
+        return mapSqlError(err, `ALTER DATABASE [${databaseName}] SET ${mode}`); // message only, never executed
     }
 }
 
