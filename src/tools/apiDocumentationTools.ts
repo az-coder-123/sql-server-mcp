@@ -183,8 +183,9 @@ export async function generateApiDocumentation(
 
             // POST /api/v1/resource - Create record
             const columnData = await getTableColumns(pool, schemaName, tableName);
-            const createFields = columnData.filter((col) => !col.isPrimaryKey && col.isNullable !== false);
-            const requiredFields = createFields.filter((col) => !col.isNullable);
+            // Writable columns: the server generates identity, computed and rowversion values.
+            const createFields = columnData.filter((col) => !col.isGenerated);
+            const requiredFields = createFields.filter((col) => !col.isNullable && !col.hasDefault);
 
             endpoints.push({
                 method: 'POST',
@@ -198,7 +199,7 @@ export async function generateApiDocumentation(
                     schema: {
                         type: 'object',
                         properties: createFields.reduce((acc, col) => {
-                            acc[col.name] = { type: getTypeScriptType(col.dataType) };
+                            acc[col.name] = { type: jsonSchemaType(col.dataType) };
                             return acc;
                         }, {} as Record<string, unknown>),
                         required: requiredFields.map((col) => col.name),
@@ -254,7 +255,7 @@ export async function generateApiDocumentation(
                     schema: {
                         type: 'object',
                         properties: createFields.reduce((acc, col) => {
-                            acc[col.name] = { type: getTypeScriptType(col.dataType) };
+                            acc[col.name] = { type: jsonSchemaType(col.dataType) };
                             return acc;
                         }, {} as Record<string, unknown>),
                     },
@@ -352,13 +353,13 @@ export async function generateApiDocumentation(
                     .request()
                     .input('schema', schemaName)
                     .input('procedure', procedureName)
-                    .query<{ paramName: string; dataType: string; maxLength: number | null; isOutput: number; hasDefault: number }>(`
+                    .query<{ paramName: string; dataType: string; maxLength: number | null; isOutput: boolean; hasDefault: boolean }>(`
                     SELECT
                         p.name AS paramName,
                         UPPER(t.name) +
                             CASE 
                                 WHEN t.name IN ('varchar', 'char', 'nvarchar', 'nchar') THEN '(' + 
-                                    CASE WHEN p.max_length = -1 THEN 'MAX' ELSE CAST(p.max_length AS VARCHAR(10)) END + ')'
+                                    CASE WHEN p.max_length = -1 THEN 'MAX' WHEN t.name IN ('nvarchar', 'nchar') THEN CAST(p.max_length / 2 AS VARCHAR(10)) ELSE CAST(p.max_length AS VARCHAR(10)) END + ')'
                                 WHEN t.name IN ('decimal', 'numeric') THEN '(' + CAST(p.precision AS VARCHAR(10)) + ',' + CAST(p.scale AS VARCHAR(10)) + ')'
                                 ELSE ''
                             END AS dataType,
@@ -375,7 +376,7 @@ export async function generateApiDocumentation(
                 const bodyFields: Record<string, unknown> = {};
 
                 for (const paramRow of paramsResult.recordset) {
-                    if (paramRow.isOutput === 1) {
+                    if (paramRow.isOutput) {
                         continue; // Skip output parameters for request
                     }
 
@@ -388,11 +389,11 @@ export async function generateApiDocumentation(
                             in: 'query',
                             description: `Procedure parameter: ${paramName}`,
                             required: isRequired,
-                            type: getTypeScriptType(paramRow.dataType),
+                            type: jsonSchemaType(paramRow.dataType),
                         });
 
                         bodyFields[paramName] = {
-                            type: getTypeScriptType(paramRow.dataType),
+                            type: jsonSchemaType(paramRow.dataType),
                         };
                     }
                 }
@@ -457,64 +458,66 @@ export async function generateApiDocumentation(
     }
 }
 
-async function getTableColumns(
-    pool: any,
-    schema: string,
-    table: string
-): Promise<Array<{ name: string; dataType: string; isPrimaryKey: boolean; isNullable: boolean }>> {
-    const result = await pool.request().input('schema', schema).input('table', table).query(`
+interface ApiColumn {
+    name: string;
+    dataType: string;
+    isNullable: boolean;
+    hasDefault: boolean;
+    /** Identity, computed or rowversion: the client never sends it. */
+    isGenerated: boolean;
+}
+
+async function getTableColumns(pool: Awaited<ReturnType<typeof getPool>>, schema: string, table: string): Promise<ApiColumn[]> {
+    const result = await pool.request().input('schema', schema).input('table', table).query<{
+        columnName: string;
+        dataType: string;
+        isNullable: boolean;
+        hasDefault: boolean;
+        isGenerated: boolean;
+    }>(`
         SELECT
             c.name AS columnName,
             UPPER(t.name) +
-                CASE 
-                    WHEN t.name IN ('varchar', 'char', 'nvarchar', 'nchar') THEN '(' + 
-                        CASE WHEN c.max_length = -1 THEN 'MAX' ELSE CAST(c.max_length AS VARCHAR(10)) END + ')'
+                CASE
+                    WHEN t.name IN ('varchar', 'char', 'nvarchar', 'nchar') THEN '(' +
+                        CASE WHEN c.max_length = -1 THEN 'MAX' WHEN t.name IN ('nvarchar', 'nchar') THEN CAST(c.max_length / 2 AS VARCHAR(10)) ELSE CAST(c.max_length AS VARCHAR(10)) END + ')'
                     WHEN t.name IN ('decimal', 'numeric') THEN '(' + CAST(c.precision AS VARCHAR(10)) + ',' + CAST(c.scale AS VARCHAR(10)) + ')'
                     ELSE ''
                 END AS dataType,
-            ic.index_id AS isPk,
-            c.is_nullable AS isNullable
+            c.is_nullable AS isNullable,
+            CAST(CASE WHEN c.default_object_id <> 0 THEN 1 ELSE 0 END AS BIT) AS hasDefault,
+            CAST(CASE WHEN c.is_identity = 1 OR c.is_computed = 1 OR t.name = 'timestamp' THEN 1 ELSE 0 END AS BIT) AS isGenerated
         FROM sys.columns c
         INNER JOIN sys.types t ON c.user_type_id = t.user_type_id
-        LEFT JOIN sys.indexes i ON i.object_id = c.object_id AND i.is_primary_key = 1
-        LEFT JOIN sys.index_columns ic ON i.object_id = ic.object_id 
-            AND i.index_id = ic.index_id AND ic.column_id = c.column_id
         WHERE c.object_id = OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@table))
         ORDER BY c.column_id
     `);
 
-    return result.recordset.map((r: { columnName: string; dataType: string; isPk: number | null; isNullable: number }) => ({
+    return result.recordset.map((r) => ({
         name: r.columnName,
         dataType: r.dataType,
-        isPrimaryKey: r.isPk !== null,
-        isNullable: r.isNullable === 1,
+        isNullable: Boolean(r.isNullable),
+        hasDefault: Boolean(r.hasDefault),
+        isGenerated: Boolean(r.isGenerated),
     }));
 }
 
-function getTypeScriptType(sqlType: string): string {
-    const type = sqlType.toUpperCase();
+const JSON_SCHEMA_TYPES: Record<string, string> = {
+    TINYINT: 'integer',
+    SMALLINT: 'integer',
+    INT: 'integer',
+    BIGINT: 'integer',
+    BIT: 'boolean',
+    DECIMAL: 'number',
+    NUMERIC: 'number',
+    FLOAT: 'number',
+    REAL: 'number',
+    MONEY: 'number',
+    SMALLMONEY: 'number',
+};
 
-    if (type.startsWith('INT') || type === 'BIGINT' || type === 'SMALLINT' || type === 'TINYINT') {
-        return 'integer';
-    }
-    if (type === 'BIT') {
-        return 'boolean';
-    }
-    if (type === 'DECIMAL' || type === 'NUMERIC' || type === 'FLOAT' || type === 'REAL' || type === 'MONEY' || type === 'SMALLMONEY') {
-        return 'number';
-    }
-    if (type.startsWith('CHAR') || type.startsWith('NCHAR') || type.startsWith('VARCHAR') || type.startsWith('NVARCHAR') || type === 'TEXT' || type === 'NTEXT') {
-        return 'string';
-    }
-    if (type.startsWith('DATETIME') || type === 'DATE' || type === 'TIME' || type === 'DATETIME2' || type === 'DATETIMEOFFSET' || type === 'SMALLDATETIME') {
-        return 'string';
-    }
-    if (type === 'UNIQUEIDENTIFIER') {
-        return 'string';
-    }
-    if (type === 'VARBINARY') {
-        return 'string';
-    }
-
-    return 'string';
+/** JSON Schema type for a SQL type such as "DECIMAL(10,2)"; strings, dates, GUIDs and binary map to string. */
+export function jsonSchemaType(sqlType: string): string {
+    const base = sqlType.toUpperCase().replace(/\(.*$/, '').trim();
+    return JSON_SCHEMA_TYPES[base] ?? 'string';
 }
