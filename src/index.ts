@@ -50,7 +50,7 @@ import { getUserPermissions, listUsers } from './tools/userTools';
 import { auditUserPermissions, findUnusedStoredProcedures, listTriggers } from './tools/utilityTools';
 import { getViewDefinition } from './tools/viewTools';
 import { ToolResult } from './types';
-import { extractApiKey, formatHostForUrl, isValidApiKey } from './utils/httpAuth';
+import { extractApiKey, formatHostForUrl, isLoopbackHost, isValidApiKey } from './utils/httpAuth';
 
 dotenv.config();
 
@@ -738,6 +738,7 @@ server.registerTool(
 // --- Start Server ---
 
 const transports = new Map<string, StreamableHTTPServerTransport>();
+const sessionLastSeen = new Map<string, number>();
 
 function getSessionId(req: express.Request): string | undefined {
     const header = req.headers['mcp-session-id'];
@@ -765,6 +766,7 @@ async function handleSessionRequest(req: express.Request, res: express.Response)
         return;
     }
 
+    touchSession(sessionId);
     try {
         await existing.handleRequest(req, res);
     } catch (error) {
@@ -775,7 +777,13 @@ async function handleSessionRequest(req: express.Request, res: express.Response)
     }
 }
 
-async function main() {
+/**
+ * Checks the database at startup. In HTTP mode a failure is fatal (a long-running
+ * service should fail fast). In stdio mode we only warn: desktop clients launch the
+ * server on their own, and the pool connects lazily on the first tool call, so the
+ * connection tools can still be used once the database becomes reachable.
+ */
+async function checkDatabaseAtStartup(fatal: boolean): Promise<void> {
     try {
         const dbTarget = await verifyDatabaseConnection();
         console.error(
@@ -783,18 +791,63 @@ async function main() {
         );
     } catch (err) {
         console.error(formatDatabaseConnectionError(err));
-        console.error('Stopping MCP server because the database connection failed.');
-        await closePool().catch(() => {});
-        process.exit(1);
+        if (fatal) {
+            console.error('Stopping MCP server because the database connection failed.');
+            await closePool().catch(() => {});
+            process.exit(1);
+        }
+        console.error('Continuing without a database connection; it will be retried on the next tool call.');
     }
+}
 
+function touchSession(sessionId: string) {
+    sessionLastSeen.set(sessionId, Date.now());
+}
+
+function startIdleSessionSweeper(idleTimeoutMs: number) {
+    if (idleTimeoutMs <= 0) {
+        return;
+    }
+    const interval = Math.min(idleTimeoutMs, 60_000);
+    const timer = setInterval(() => {
+        const now = Date.now();
+        for (const [sid, lastSeen] of sessionLastSeen.entries()) {
+            if (now - lastSeen < idleTimeoutMs) {
+                continue;
+            }
+            const transport = transports.get(sid);
+            transports.delete(sid);
+            sessionLastSeen.delete(sid);
+            transport?.close().catch((error) => {
+                console.error(`Error closing idle session ${sid}:`, error);
+            });
+        }
+    }, interval);
+    timer.unref();
+}
+
+async function main() {
     const transport = process.env.MCP_TRANSPORT || 'stdio';
 
     if (transport === 'http') {
         const app = express();
         const port = parseInt(process.env.MCP_HTTP_PORT || '3000', 10);
-        const host = process.env.MCP_HTTP_HOST?.trim() || undefined;
+        const host = process.env.MCP_HTTP_HOST?.trim() || '127.0.0.1';
         const apiKey = process.env.MCP_API_KEY?.trim() || undefined;
+        const allowUnauthenticated = process.env.MCP_ALLOW_UNAUTHENTICATED === 'true';
+        const idleTimeoutMs = parseInt(process.env.MCP_SESSION_IDLE_TIMEOUT_MS || '1800000', 10);
+
+        if (!apiKey && !isLoopbackHost(host) && !allowUnauthenticated) {
+            console.error(
+                `Refusing to listen on ${host} without authentication. ` +
+                    'Set MCP_API_KEY, bind MCP_HTTP_HOST to a loopback address, ' +
+                    'or set MCP_ALLOW_UNAUTHENTICATED=true if access is restricted elsewhere (e.g. a reverse proxy).'
+            );
+            process.exit(1);
+        }
+
+        await checkDatabaseAtStartup(true);
+        startIdleSessionSweeper(idleTimeoutMs);
 
         if (apiKey) {
             app.use('/mcp', (req, res, next) => {
@@ -827,6 +880,7 @@ async function main() {
                         sendJsonRpcError(res, 404, -32001, 'Session not found');
                         return;
                     }
+                    touchSession(sessionId);
                     await existing.handleRequest(req, res, req.body);
                     return;
                 }
@@ -836,6 +890,7 @@ async function main() {
                         sessionIdGenerator: () => randomUUID(),
                         onsessioninitialized: (sid) => {
                             transports.set(sid, httpTransport);
+                            touchSession(sid);
                         },
                     });
 
@@ -843,6 +898,7 @@ async function main() {
                         const sid = httpTransport.sessionId;
                         if (sid) {
                             transports.delete(sid);
+                            sessionLastSeen.delete(sid);
                         }
                     };
 
@@ -864,23 +920,17 @@ async function main() {
         app.get('/mcp', handleSessionRequest);
         app.delete('/mcp', handleSessionRequest);
 
-        const onListen = () => {
-            const displayHost = host ? formatHostForUrl(host) : 'localhost';
-            console.error(`MCP Server running on http://${displayHost}:${port}/mcp`);
+        app.listen(port, host, () => {
+            console.error(`MCP Server running on http://${formatHostForUrl(host)}:${port}/mcp`);
             console.error(
                 apiKey
                     ? 'HTTP API key authentication: enabled'
                     : 'HTTP API key authentication: disabled (set MCP_API_KEY to enable)'
             );
-        };
-
-        if (host) {
-            app.listen(port, host, onListen);
-        } else {
-            app.listen(port, onListen);
-        }
+        });
     } else {
         // Default: stdio transport
+        await checkDatabaseAtStartup(false);
         const server = createMcpServer();
         const stdioTransport = new StdioServerTransport();
         await server.connect(stdioTransport);
@@ -897,6 +947,7 @@ async function shutdown() {
         }
     }
     transports.clear();
+    sessionLastSeen.clear();
     await closePool();
     process.exit(0);
 }

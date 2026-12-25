@@ -51,3 +51,16 @@ export function formatHostForUrl(host: string): string {
     }
     return host;
 }
+
+/**
+ * True when the bind address only accepts connections from this machine.
+ */
+export function isLoopbackHost(host: string): boolean {
+    const normalized = host.trim().toLowerCase().replace(/^\[(.*)\]$/, '$1');
+    return (
+        normalized === 'localhost' ||
+        normalized === '::1' ||
+        /^127(\.\d{1,3}){3}$/.test(normalized) ||
+        /^::ffff:127(\.\d{1,3}){3}$/.test(normalized)
+    );
+}

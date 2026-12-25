@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractApiKey, formatHostForUrl, isValidApiKey } from '../src/utils/httpAuth';
+import { extractApiKey, formatHostForUrl, isLoopbackHost, isValidApiKey } from '../src/utils/httpAuth';
 
 describe('httpAuth', () => {
     describe('extractApiKey', () => {
@@ -58,6 +58,20 @@ describe('httpAuth', () => {
         it('brackets raw IPv6 addresses and preserves already bracketed ones', () => {
             expect(formatHostForUrl('::1')).toBe('[::1]');
             expect(formatHostForUrl('[::1]')).toBe('[::1]');
+        });
+    });
+
+    describe('isLoopbackHost', () => {
+        it('accepts loopback addresses', () => {
+            for (const host of ['localhost', 'LOCALHOST', '127.0.0.1', '127.1.2.3', '::1', '[::1]', '::ffff:127.0.0.1']) {
+                expect(isLoopbackHost(host)).toBe(true);
+            }
+        });
+
+        it('rejects addresses reachable from other machines', () => {
+            for (const host of ['0.0.0.0', '::', '192.168.1.10', '10.0.0.5', 'db.example.com', '128.0.0.1']) {
+                expect(isLoopbackHost(host)).toBe(false);
+            }
         });
     });
 });

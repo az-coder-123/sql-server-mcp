@@ -2,6 +2,9 @@ import dns from 'node:dns';
 import dotenv from 'dotenv';
 import sql from 'mssql';
 
+// Prefer IPv4 when DB_HOST resolves to both A and AAAA records: many SQL Server
+// instances listen only on IPv4, and Node 17+ otherwise tries IPv6 first (ECONNREFUSED / timeouts).
+// Note: this applies process-wide.
 dns.setDefaultResultOrder('ipv4first');
 dotenv.config();
 

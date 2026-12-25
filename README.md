@@ -4,6 +4,13 @@ An MCP (Model Context Protocol) server that connects AI assistants to Microsoft 
 
 <div align="center">
 
+![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?logo=typescript&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-339933?logo=node.js&logoColor=white)
+![SQL Server](https://img.shields.io/badge/SQL%20Server-CC2927?logo=microsoftsqlserver&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-Protocol-blue)
+
+</div>
+
 ---
 
 ## Features
@@ -174,7 +181,7 @@ In HTTP mode the server runs as a standalone process and exposes the MCP **Strea
 | Endpoint  | `http://<MCP_HTTP_HOST or host>:<MCP_HTTP_PORT>/mcp` (default `http://localhost:3000/mcp`) |
 | Transport | MCP Streamable HTTP (JSON-RPC 2.0 over `POST`, SSE stream over `GET`)                      |
 | Sessions  | Stateful — server returns an `mcp-session-id` header on `initialize`                       |
-| Auth      | Optional — set `MCP_API_KEY` to require `Authorization: Bearer <key>` or `X-API-Key: <key>` |
+| Auth      | Set `MCP_API_KEY` to require `Authorization: Bearer <key>` or `X-API-Key: <key>`. Required when binding to a non-loopback address |
 
 ### 1. Configure
 
@@ -183,9 +190,9 @@ Either set the variables in `.env`:
 ```dotenv
 MCP_TRANSPORT=http
 MCP_HTTP_PORT=3000
-# Optional: bind only to loopback when behind IIS / Nginx
+# Bind address (default 127.0.0.1). Use 0.0.0.0 to accept remote connections (requires MCP_API_KEY)
 MCP_HTTP_HOST=127.0.0.1
-# Optional: require Authorization: Bearer <key> or X-API-Key: <key>
+# Require Authorization: Bearer <key> or X-API-Key: <key>
 MCP_API_KEY=your_secret_key
 ```
 
@@ -278,10 +285,14 @@ curl -X POST http://localhost:3000/mcp \
 
 The server supports **multiple concurrent stateful sessions** (`POST`, `GET`, and `DELETE` on `/mcp`), creating an isolated transport and server instance per `mcp-session-id`. If a client sends an unknown or expired `mcp-session-id` (for example after a server restart), the server returns HTTP `404` (`Session not found`) so the client can re-initialize cleanly.
 
+Sessions that receive no requests for `MCP_SESSION_IDLE_TIMEOUT_MS` (default 30 minutes) are closed automatically; set it to `0` to keep sessions until the client sends `DELETE /mcp`.
+
+On startup in HTTP mode the server runs `SELECT 1` against the configured database and exits with a diagnostic hint if the connection fails. In stdio mode the same check only logs a warning, and the connection is retried on the next tool call.
+
 ### HTTP Security Notes
 
-- By default (when `MCP_HTTP_HOST` is unset), `app.listen(port)` binds to **all network interfaces** and authentication is **disabled** when `MCP_API_KEY` is unset. Anyone who can reach the port can run read queries with the configured `DB_USER`.
-- Set `MCP_HTTP_HOST=127.0.0.1` when running behind a local reverse proxy (IIS ARR, Nginx, Caddy, Cloudflare Tunnel) so the Node process is not directly reachable from outside.
+- By default (when `MCP_HTTP_HOST` is unset) the server binds to **`127.0.0.1` only**, so it is reachable from this machine or through a local reverse proxy (IIS ARR, Nginx, Caddy, Cloudflare Tunnel).
+- To accept remote connections, set `MCP_HTTP_HOST=0.0.0.0` (or a specific interface address). The server then **refuses to start unless `MCP_API_KEY` is set**. If access is already restricted elsewhere (firewall, VPN, authenticating proxy), you can override this with `MCP_ALLOW_UNAUTHENTICATED=true`. Without authentication, anyone who can reach the port can call every tool with the configured `DB_USER`.
 - Set `MCP_API_KEY` to enable built-in authentication (`Authorization: Bearer <key>` or `X-API-Key: <key>`). Unauthenticated requests to `/mcp` receive HTTP `401`.
 - Put the server behind a reverse proxy with **HTTPS** if exposed beyond localhost, and always use a least-privilege read-only SQL login for `DB_USER`.
 
@@ -545,8 +556,11 @@ All settings are configured via environment variables (or `.env` file):
 | `DB_TRUST_SERVER_CERT`     | `false`     | Trust self-signed certificates                                   |
 | `MCP_TRANSPORT`            | `stdio`     | Transport mode: `stdio` or `http`                                |
 | `MCP_HTTP_PORT`            | `3000`      | HTTP server port (when `MCP_TRANSPORT=http`); endpoint is `/mcp` |
-| `MCP_HTTP_HOST`            | — (all)     | Optional HTTP bind host (e.g. `127.0.0.1` behind IIS/Nginx)      |
-| `MCP_API_KEY`              | — (disabled)| Optional HTTP API key (`Authorization: Bearer` or `X-API-Key`)   |
+| `MCP_HTTP_HOST`            | `127.0.0.1` | HTTP bind host; non-loopback values require `MCP_API_KEY`        |
+| `MCP_API_KEY`              | — (disabled)| HTTP API key (`Authorization: Bearer` or `X-API-Key`)            |
+| `MCP_ALLOW_UNAUTHENTICATED`| `false`     | Allow a non-loopback `MCP_HTTP_HOST` without `MCP_API_KEY`       |
+| `MCP_SESSION_IDLE_TIMEOUT_MS` | `1800000` | Close HTTP sessions idle this long (ms); `0` disables           |
+| `DB_CONNECTION_TIMEOUT_MS` | `15000`     | SQL Server connection timeout in milliseconds                    |
 | `QUERY_ROW_LIMIT`          | `100`       | Max rows returned per query (auto-injected)                      |
 | `QUERY_TIMEOUT_MS`         | `30000`     | Query timeout in milliseconds                                    |
 | `PAYLOAD_MAX_BYTES`        | `1048576`   | Max response payload size (1MB)                                  |
