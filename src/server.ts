@@ -316,7 +316,7 @@ export function createMcpServer(): McpServer {
                 tableName: z.string().describe('Name of the table'),
                 columnName: z.string().describe('Name of the column'),
                 schema: z.string().optional().describe('Schema name (default: dbo)'),
-                topN: z.number().optional().describe('Number of top values to return (default: 20)'),
+                topN: z.number().int().positive().optional().describe('Number of top values to return (default: 20)'),
                 includeHistogram: z.boolean().optional().describe('Include histogram analysis (default: false)'),
             }),
         },
@@ -378,7 +378,7 @@ export function createMcpServer(): McpServer {
             inputSchema: z.object({
                 tableName: z.string().describe('Name of the table'),
                 schema: z.string().optional().describe('Schema name (default: dbo)'),
-                sampleSize: z.number().optional().describe('Number of rows to sample (default: 10000)'),
+                sampleSize: z.number().int().positive().optional().describe('Number of rows to sample (default: 10000)'),
             }),
         },
         async ({ tableName, schema, sampleSize }) =>
@@ -578,9 +578,9 @@ export function createMcpServer(): McpServer {
             inputSchema: z.object({
                 databaseName: z.string().describe('Name of the database to create'),
                 collation: z.string().optional().describe('Collation for the database (default: server default)'),
-                initialSizeMB: z.number().optional().describe('Initial size in MB (default: server default)'),
-                maxSizeMB: z.number().optional().describe('Maximum size in MB (default: UNLIMITED)'),
-                fileGrowthMB: z.number().optional().describe('File growth increment in MB (default: 256)'),
+                initialSizeMB: z.number().int().positive().optional().describe('Initial size in MB (default: server default)'),
+                maxSizeMB: z.number().int().positive().optional().describe('Maximum size in MB (default: UNLIMITED)'),
+                fileGrowthMB: z.number().int().positive().optional().describe('File growth increment in MB (default: 256)'),
             }),
         },
         async ({ databaseName, collation, initialSizeMB, maxSizeMB, fileGrowthMB }) =>
@@ -635,7 +635,7 @@ export function createMcpServer(): McpServer {
             description: 'Analyze and suggest index improvements including missing, unused, and fragmented indexes',
             inputSchema: z.object({
                 schema: z.string().optional().describe('Schema name (default: dbo)'),
-                topN: z.number().optional().describe('Number of recommendations to return (default: 10)'),
+                topN: z.number().int().positive().optional().describe('Number of recommendations to return (default: 10)'),
             }),
         },
         async ({ schema, topN }) => formatResult(await suggestIndexOptimizations(schema, topN))
@@ -648,7 +648,7 @@ export function createMcpServer(): McpServer {
             description: 'Analyze query performance using execution statistics DMVs to find slow queries and bottlenecks',
             inputSchema: z.object({
                 schema: z.string().optional().describe('Schema name (default: dbo)'),
-                topN: z.number().optional().describe('Number of results to return (default: 10)'),
+                topN: z.number().int().positive().optional().describe('Number of results to return (default: 10)'),
             }),
         },
         async ({ schema, topN }) => formatResult(await analyzeQueryPerformance(schema, topN))
@@ -701,7 +701,7 @@ export function createMcpServer(): McpServer {
             description: 'Find stored procedures that are not executed recently or never executed',
             inputSchema: z.object({
                 schema: z.string().optional().describe('Schema name (default: dbo)'),
-                unusedDays: z.number().optional().describe('Number of days to consider as unused (default: 30)'),
+                unusedDays: z.number().int().positive().optional().describe('Number of days to consider as unused (default: 30)'),
             }),
         },
         async ({ schema, unusedDays }) => formatResult(await findUnusedStoredProcedures(schema, unusedDays))
@@ -767,7 +767,7 @@ export function createMcpServer(): McpServer {
             description: 'Kill specific sessions connected to a database',
             inputSchema: z.object({
                 databaseName: z.string().describe('Database name'),
-                sessionIds: z.array(z.number()).optional().describe('Specific session IDs to kill (default: all sessions)'),
+                sessionIds: z.array(z.number().int().positive()).optional().describe('Specific session IDs to kill (default: all sessions)'),
             }),
         },
         async ({ databaseName, sessionIds }) => formatResult(await killDatabaseSessions(databaseName, sessionIds))

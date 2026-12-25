@@ -1,6 +1,7 @@
 import { getPool } from '../config/database';
 import { ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { quoteNString, toSqlInt } from '../utils/sqlQuote';
 
 /**
  * Suggest index optimizations based on missing index DMVs and usage stats
@@ -10,11 +11,12 @@ export async function suggestIndexOptimizations(
     topN: number = 10
 ): Promise<ToolResult> {
     try {
+        const top = toSqlInt(topN, 10, 1, 1000);
         const pool = await getPool();
 
         // Missing indexes
         const missingIndexes = await pool.request().query(`
-            SELECT TOP ${topN}
+            SELECT TOP (${top})
                 OBJECT_NAME(mid.object_id) AS tableName,
                 mid.equality_columns AS equalityColumns,
                 mid.inequality_columns AS inequalityColumns,
@@ -26,13 +28,13 @@ export async function suggestIndexOptimizations(
             FROM sys.dm_db_missing_index_details mid
             INNER JOIN sys.dm_db_missing_index_groups mig ON mid.index_handle = mig.index_handle
             INNER JOIN sys.dm_db_missing_index_group_stats migs ON mig.index_group_handle = migs.group_handle
-            WHERE OBJECT_SCHEMA_NAME(mid.object_id) = '${schema}'
+            WHERE OBJECT_SCHEMA_NAME(mid.object_id) = ${quoteNString(schema)}
             ORDER BY improvementScore DESC
         `);
 
         // Unused indexes
         const unusedIndexes = await pool.request().query(`
-            SELECT TOP ${topN}
+            SELECT TOP (${top})
                 OBJECT_NAME(i.object_id) AS tableName,
                 i.name AS indexName,
                 i.type_desc AS indexType,
@@ -47,7 +49,7 @@ export async function suggestIndexOptimizations(
             FROM sys.indexes i
             INNER JOIN sys.dm_db_index_usage_stats us ON i.object_id = us.object_id AND i.index_id = us.index_id
             WHERE i.type_desc IN ('NONCLUSTERED', 'CLUSTERED')
-                AND OBJECT_SCHEMA_NAME(i.object_id) = '${schema}'
+                AND OBJECT_SCHEMA_NAME(i.object_id) = ${quoteNString(schema)}
                 AND i.is_primary_key = 0
                 AND us.database_id = DB_ID()
                 AND (us.user_seeks + us.user_scans + us.user_lookups = 0 
@@ -57,7 +59,7 @@ export async function suggestIndexOptimizations(
 
         // Index fragmentation
         const fragmentedIndexes = await pool.request().query(`
-            SELECT TOP ${topN}
+            SELECT TOP (${top})
                 OBJECT_NAME(ips.object_id) AS tableName,
                 i.name AS indexName,
                 ips.avg_fragmentation_in_percent AS fragmentationPercent,
@@ -71,7 +73,7 @@ export async function suggestIndexOptimizations(
             INNER JOIN sys.indexes i ON ips.object_id = i.object_id AND ips.index_id = i.index_id
             WHERE ips.avg_fragmentation_in_percent > 5
                 AND ips.page_count > 1000
-                AND OBJECT_SCHEMA_NAME(ips.object_id) = '${schema}'
+                AND OBJECT_SCHEMA_NAME(ips.object_id) = ${quoteNString(schema)}
             ORDER BY ips.avg_fragmentation_in_percent DESC
         `);
 
@@ -106,11 +108,12 @@ export async function analyzeQueryPerformance(
     topN: number = 10
 ): Promise<ToolResult> {
     try {
+        const top = toSqlInt(topN, 10, 1, 1000);
         const pool = await getPool();
 
         // Top slow stored procedures
         const slowProcedures = await pool.request().query(`
-            SELECT TOP ${topN}
+            SELECT TOP (${top})
                 OBJECT_NAME(ps.object_id) AS procedureName,
                 ps.execution_count AS executionCount,
                 CAST(ps.total_elapsed_time / 1000000.0 AS DECIMAL(18,2)) AS totalElapsedSeconds,
@@ -121,14 +124,14 @@ export async function analyzeQueryPerformance(
                 ps.cached_time AS cachedTime
             FROM sys.dm_exec_procedure_stats ps
             WHERE ps.database_id = DB_ID()
-                AND OBJECT_SCHEMA_NAME(ps.object_id) = '${schema}'
+                AND OBJECT_SCHEMA_NAME(ps.object_id) = ${quoteNString(schema)}
                 AND ps.execution_count > 0
             ORDER BY ps.total_elapsed_time DESC
         `);
 
         // Top resource-consuming queries
         const topQueries = await pool.request().query(`
-            SELECT TOP ${topN}
+            SELECT TOP (${top})
                 SUBSTRING(st.text, (qs.statement_start_offset / 2) + 1,
                     ((CASE qs.statement_end_offset 
                         WHEN -1 THEN DATALENGTH(st.text)
@@ -142,14 +145,14 @@ export async function analyzeQueryPerformance(
                 qs.last_execution_time AS lastExecutionTime
             FROM sys.dm_exec_query_stats qs
             CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) st
-            WHERE st.text LIKE '%${schema}%'
+            WHERE st.text LIKE ${quoteNString(`%${schema}%`)}
                 AND qs.execution_count > 0
             ORDER BY qs.total_elapsed_time DESC
         `);
 
         // Wait statistics
         const waitStats = await pool.request().query(`
-            SELECT TOP ${topN}
+            SELECT TOP (${top})
                 wait_type AS waitType,
                 wait_time_ms AS waitTimeMs,
                 CAST(wait_time_ms / 1000.0 AS DECIMAL(18,2)) AS waitTimeSeconds,
@@ -208,7 +211,7 @@ export async function detectCircularDependencies(
                     1 AS level,
                     CAST(OBJECT_NAME(fk.parent_object_id) + ' -> ' + OBJECT_NAME(fk.referenced_object_id) AS NVARCHAR(MAX)) AS path
                 FROM sys.foreign_keys fk
-                WHERE OBJECT_SCHEMA_NAME(fk.parent_object_id) = '${schema}'
+                WHERE OBJECT_SCHEMA_NAME(fk.parent_object_id) = ${quoteNString(schema)}
                 
                 UNION ALL
                 
@@ -256,8 +259,8 @@ export async function detectCircularDependencies(
                 fk.update_referential_action_desc AS updateAction
             FROM sys.foreign_keys fk
             INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
-            WHERE OBJECT_SCHEMA_NAME(fk.parent_object_id) = '${schema}'
-                OR OBJECT_SCHEMA_NAME(fk.referenced_object_id) = '${schema}'
+            WHERE OBJECT_SCHEMA_NAME(fk.parent_object_id) = ${quoteNString(schema)}
+                OR OBJECT_SCHEMA_NAME(fk.referenced_object_id) = ${quoteNString(schema)}
             ORDER BY parentTable, referencedTable
         `);
 
@@ -291,7 +294,7 @@ export async function analyzeNormalizationLevel(
         const pool = await getPool();
 
         const tableFilter = tableName 
-            ? `AND t.name = '${tableName}'`
+            ? `AND t.name = ${quoteNString(tableName)}`
             : '';
 
         // Get tables with potential normalization issues
@@ -306,7 +309,7 @@ export async function analyzeNormalizationLevel(
             FROM sys.tables t
             INNER JOIN sys.columns c ON t.object_id = c.object_id
             INNER JOIN sys.types ty ON c.user_type_id = ty.user_type_id
-            WHERE OBJECT_SCHEMA_NAME(t.object_id) = '${schema}'
+            WHERE OBJECT_SCHEMA_NAME(t.object_id) = ${quoteNString(schema)}
                 ${tableFilter}
             GROUP BY t.object_id, t.name
         `);
@@ -318,7 +321,7 @@ export async function analyzeNormalizationLevel(
                 STRING_AGG(c.name, ', ') AS potentialRepeatingColumns
             FROM sys.tables t
             INNER JOIN sys.columns c ON t.object_id = c.object_id
-            WHERE OBJECT_SCHEMA_NAME(t.object_id) = '${schema}'
+            WHERE OBJECT_SCHEMA_NAME(t.object_id) = ${quoteNString(schema)}
                 ${tableFilter}
                 AND (
                     c.name LIKE '%1' OR c.name LIKE '%2' OR c.name LIKE '%3'
@@ -339,7 +342,7 @@ export async function analyzeNormalizationLevel(
             INNER JOIN sys.indexes i ON t.object_id = i.object_id AND i.is_primary_key = 1
             INNER JOIN sys.index_columns ic ON i.object_id = ic.object_id AND i.index_id = ic.index_id
             INNER JOIN sys.columns c ON t.object_id = c.object_id
-            WHERE OBJECT_SCHEMA_NAME(t.object_id) = '${schema}'
+            WHERE OBJECT_SCHEMA_NAME(t.object_id) = ${quoteNString(schema)}
                 ${tableFilter}
             GROUP BY t.name
             HAVING COUNT(DISTINCT ic.index_column_id) >= 2  -- Composite keys
@@ -422,8 +425,8 @@ export async function analyzeSchemaChangeImpact(
                 sed.referenced_entity_name AS referencedEntity
             FROM sys.sql_expression_dependencies sed
             INNER JOIN sys.objects o ON sed.referencing_id = o.object_id
-            WHERE sed.referenced_entity_name = '${tableName}'
-                AND OBJECT_SCHEMA_NAME(referencing_id) = '${schema}'
+            WHERE sed.referenced_entity_name = ${quoteNString(tableName)}
+                AND OBJECT_SCHEMA_NAME(referencing_id) = ${quoteNString(schema)}
             ORDER BY o.type_desc, OBJECT_NAME(referencing_id)
         `);
 
@@ -437,8 +440,8 @@ export async function analyzeSchemaChangeImpact(
                 fk.update_referential_action_desc AS onUpdate
             FROM sys.foreign_keys fk
             INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
-            WHERE OBJECT_NAME(fk.referenced_object_id) = '${tableName}'
-                AND OBJECT_SCHEMA_NAME(fk.referenced_object_id) = '${schema}'
+            WHERE OBJECT_NAME(fk.referenced_object_id) = ${quoteNString(tableName)}
+                AND OBJECT_SCHEMA_NAME(fk.referenced_object_id) = ${quoteNString(schema)}
         `);
 
         // Find tables that reference this table (reverse FK)
@@ -449,8 +452,8 @@ export async function analyzeSchemaChangeImpact(
                 fk.name AS constraintName,
                 fk.delete_referential_action_desc AS cascadeAction
             FROM sys.foreign_keys fk
-            WHERE OBJECT_NAME(fk.referenced_object_id) = '${tableName}'
-                AND OBJECT_SCHEMA_NAME(fk.referenced_object_id) = '${schema}'
+            WHERE OBJECT_NAME(fk.referenced_object_id) = ${quoteNString(tableName)}
+                AND OBJECT_SCHEMA_NAME(fk.referenced_object_id) = ${quoteNString(schema)}
         `);
 
         // Calculate impact score

@@ -1,6 +1,7 @@
 import { getPool } from '../config/database';
 import { ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { quoteIdentifier, quoteNString } from '../utils/sqlQuote';
 
 /**
  * Get detailed summary of a database
@@ -31,22 +32,22 @@ export async function getDatabaseSummary(databaseName: string): Promise<ToolResu
         // Get table count
         const tableCountResult = await pool
             .request()
-            .query(`SELECT COUNT(*) AS count FROM [${databaseName}].sys.tables WHERE type = 'U' AND is_ms_shipped = 0`);
+            .query(`SELECT COUNT(*) AS count FROM ${quoteIdentifier(databaseName)}.sys.tables WHERE type = 'U' AND is_ms_shipped = 0`);
 
         // Get view count
         const viewCountResult = await pool
             .request()
-            .query(`SELECT COUNT(*) AS count FROM [${databaseName}].sys.views WHERE is_ms_shipped = 0`);
+            .query(`SELECT COUNT(*) AS count FROM ${quoteIdentifier(databaseName)}.sys.views WHERE is_ms_shipped = 0`);
 
         // Get stored procedure count
         const spCountResult = await pool
             .request()
-            .query(`SELECT COUNT(*) AS count FROM [${databaseName}].sys.procedures WHERE type = 'P' AND is_ms_shipped = 0`);
+            .query(`SELECT COUNT(*) AS count FROM ${quoteIdentifier(databaseName)}.sys.procedures WHERE type = 'P' AND is_ms_shipped = 0`);
 
         // Get function count
         const funcCountResult = await pool
             .request()
-            .query(`SELECT COUNT(*) AS count FROM [${databaseName}].sys.objects WHERE type IN ('FN', 'IF', 'TF') AND is_ms_shipped = 0`);
+            .query(`SELECT COUNT(*) AS count FROM ${quoteIdentifier(databaseName)}.sys.objects WHERE type IN ('FN', 'IF', 'TF') AND is_ms_shipped = 0`);
 
         // Get total size
         const sizeResult = await pool
@@ -55,7 +56,7 @@ export async function getDatabaseSummary(databaseName: string): Promise<ToolResu
                 SELECT 
                     SUM(CAST(FILEPROPERTY(name, 'SpaceUsed') AS BIGINT) * 8.0 / 1024) AS usedMB,
                     SUM(CAST(size AS BIGINT) * 8.0 / 1024) AS totalMB
-                FROM [${databaseName}].sys.database_files
+                FROM ${quoteIdentifier(databaseName)}.sys.database_files
                 WHERE type_desc = 'ROWS'
             `);
 
@@ -64,8 +65,8 @@ export async function getDatabaseSummary(databaseName: string): Promise<ToolResu
             .request()
             .query(`
                 SELECT s.name AS schemaName, COUNT(t.object_id) AS tableCount
-                FROM [${databaseName}].sys.schemas s
-                LEFT JOIN [${databaseName}].sys.tables t ON s.schema_id = t.schema_id AND t.is_ms_shipped = 0
+                FROM ${quoteIdentifier(databaseName)}.sys.schemas s
+                LEFT JOIN ${quoteIdentifier(databaseName)}.sys.tables t ON s.schema_id = t.schema_id AND t.is_ms_shipped = 0
                 WHERE s.principal_id = 1 OR s.name NOT IN ('sys', 'INFORMATION_SCHEMA')
                 GROUP BY s.name
                 HAVING COUNT(t.object_id) > 0
@@ -129,13 +130,13 @@ export async function listTablesAll(databaseFilter?: string): Promise<ToolResult
             // Query specific database
             query = `
                 SELECT 
-                    '${databaseFilter}' AS databaseName,
+                    ${quoteNString(databaseFilter)} AS databaseName,
                     s.name AS tableSchema,
                     t.name AS tableName,
                     t.create_date AS createdAt,
                     t.modify_date AS modifiedAt
-                FROM [${databaseFilter}].sys.tables t
-                INNER JOIN [${databaseFilter}].sys.schemas s ON t.schema_id = s.schema_id
+                FROM ${quoteIdentifier(databaseFilter)}.sys.tables t
+                INNER JOIN ${quoteIdentifier(databaseFilter)}.sys.schemas s ON t.schema_id = s.schema_id
                 WHERE t.is_ms_shipped = 0
                 ORDER BY s.name, t.name
             `;
@@ -213,9 +214,9 @@ export async function searchAcrossDatabases(
                 try {
                     const tableResult = await pool.request().query(`
                         SELECT s.name AS schemaName, t.name AS tableName
-                        FROM [${dbName}].sys.tables t
-                        INNER JOIN [${dbName}].sys.schemas s ON t.schema_id = s.schema_id
-                        WHERE t.name LIKE '%${keyword}%' AND t.is_ms_shipped = 0
+                        FROM ${quoteIdentifier(dbName)}.sys.tables t
+                        INNER JOIN ${quoteIdentifier(dbName)}.sys.schemas s ON t.schema_id = s.schema_id
+                        WHERE t.name LIKE ${quoteNString(`%${keyword}%`)} AND t.is_ms_shipped = 0
                     `);
                     for (const row of tableResult.recordset) {
                         results.push({
@@ -235,10 +236,10 @@ export async function searchAcrossDatabases(
                 try {
                     const columnResult = await pool.request().query(`
                         SELECT s.name AS schemaName, t.name AS tableName, c.name AS columnName
-                        FROM [${dbName}].sys.columns c
-                        INNER JOIN [${dbName}].sys.tables t ON c.object_id = t.object_id
-                        INNER JOIN [${dbName}].sys.schemas s ON t.schema_id = s.schema_id
-                        WHERE c.name LIKE '%${keyword}%' AND t.is_ms_shipped = 0
+                        FROM ${quoteIdentifier(dbName)}.sys.columns c
+                        INNER JOIN ${quoteIdentifier(dbName)}.sys.tables t ON c.object_id = t.object_id
+                        INNER JOIN ${quoteIdentifier(dbName)}.sys.schemas s ON t.schema_id = s.schema_id
+                        WHERE c.name LIKE ${quoteNString(`%${keyword}%`)} AND t.is_ms_shipped = 0
                     `);
                     for (const row of columnResult.recordset) {
                         results.push({
@@ -259,9 +260,9 @@ export async function searchAcrossDatabases(
                 try {
                     const procResult = await pool.request().query(`
                         SELECT s.name AS schemaName, p.name AS procName
-                        FROM [${dbName}].sys.procedures p
-                        INNER JOIN [${dbName}].sys.schemas s ON p.schema_id = s.schema_id
-                        WHERE p.name LIKE '%${keyword}%' AND p.is_ms_shipped = 0
+                        FROM ${quoteIdentifier(dbName)}.sys.procedures p
+                        INNER JOIN ${quoteIdentifier(dbName)}.sys.schemas s ON p.schema_id = s.schema_id
+                        WHERE p.name LIKE ${quoteNString(`%${keyword}%`)} AND p.is_ms_shipped = 0
                     `);
                     for (const row of procResult.recordset) {
                         results.push({

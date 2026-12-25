@@ -12,6 +12,7 @@ import {
     ViewChange,
 } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { quoteIdentifier } from '../utils/sqlQuote';
 
 /**
  * Compare two schemas (or same schema in different databases) to identify differences
@@ -52,8 +53,8 @@ export async function compareSchemas(
                 .input('targetSchema', targetSchemaName)
                 .query(`
                 SELECT name AS tableName
-                FROM [${targetDatabase}].sys.tables t
-                INNER JOIN [${targetDatabase}].sys.schemas s ON t.schema_id = s.schema_id
+                FROM ${quoteIdentifier(targetDatabase)}.sys.tables t
+                INNER JOIN ${quoteIdentifier(targetDatabase)}.sys.schemas s ON t.schema_id = s.schema_id
                 WHERE s.name = @targetSchema
                 ORDER BY name
             `);
@@ -222,9 +223,9 @@ async function compareColumns(
                 c.is_nullable,
                 dc.definition AS defaultValue,
                 c.max_length AS maxLength
-            FROM [${targetDatabase}].sys.columns c
-            INNER JOIN [${targetDatabase}].sys.types t ON c.user_type_id = t.user_type_id
-            LEFT JOIN [${targetDatabase}].sys.default_constraints dc ON c.default_object_id = dc.object_id
+            FROM ${quoteIdentifier(targetDatabase)}.sys.columns c
+            INNER JOIN ${quoteIdentifier(targetDatabase)}.sys.types t ON c.user_type_id = t.user_type_id
+            LEFT JOIN ${quoteIdentifier(targetDatabase)}.sys.default_constraints dc ON c.default_object_id = dc.object_id
             WHERE c.object_id = OBJECT_ID(QUOTENAME(@targetSchema) + '.' + QUOTENAME(@targetTable))
             ORDER BY c.column_id
         `);
@@ -360,15 +361,15 @@ async function compareIndexes(
                 STUFF((
                     SELECT ', [' + c.name + ']' + 
                         CASE WHEN ic.is_descending_key = 1 THEN ' DESC' ELSE ' ASC' END
-                    FROM [${targetDatabase}].sys.index_columns ic
-                    INNER JOIN [${targetDatabase}].sys.columns c ON ic.object_id = c.object_id AND ic.column_id = c.column_id
+                    FROM ${quoteIdentifier(targetDatabase)}.sys.index_columns ic
+                    INNER JOIN ${quoteIdentifier(targetDatabase)}.sys.columns c ON ic.object_id = c.object_id AND ic.column_id = c.column_id
                     WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id
                     ORDER BY ic.key_ordinal
                     FOR XML PATH('')
                 ), 1, 2, '') + ')' AS definition
-            FROM [${targetDatabase}].sys.indexes i
-            INNER JOIN [${targetDatabase}].sys.tables t ON i.object_id = t.object_id
-            INNER JOIN [${targetDatabase}].sys.schemas s ON t.schema_id = s.schema_id
+            FROM ${quoteIdentifier(targetDatabase)}.sys.indexes i
+            INNER JOIN ${quoteIdentifier(targetDatabase)}.sys.tables t ON i.object_id = t.object_id
+            INNER JOIN ${quoteIdentifier(targetDatabase)}.sys.schemas s ON t.schema_id = s.schema_id
             WHERE i.type_desc <> 'HEAP'
             AND s.name = @targetSchema AND t.name = @targetTable
         `);
@@ -483,11 +484,11 @@ async function compareConstraints(
                     WHEN ck.name IS NOT NULL THEN 'CHECK'
                     ELSE 'UNKNOWN'
                 END AS definition
-            FROM [${targetDatabase}].sys.objects c
-            LEFT JOIN [${targetDatabase}].sys.foreign_keys fk ON c.object_id = fk.object_id
-            LEFT JOIN [${targetDatabase}].sys.key_constraints pk ON c.object_id = pk.object_id AND pk.type = 'PK'
-            LEFT JOIN [${targetDatabase}].sys.key_constraints uq ON c.object_id = uq.object_id AND uq.type = 'UQ'
-            LEFT JOIN [${targetDatabase}].sys.check_constraints ck ON c.object_id = ck.object_id
+            FROM ${quoteIdentifier(targetDatabase)}.sys.objects c
+            LEFT JOIN ${quoteIdentifier(targetDatabase)}.sys.foreign_keys fk ON c.object_id = fk.object_id
+            LEFT JOIN ${quoteIdentifier(targetDatabase)}.sys.key_constraints pk ON c.object_id = pk.object_id AND pk.type = 'PK'
+            LEFT JOIN ${quoteIdentifier(targetDatabase)}.sys.key_constraints uq ON c.object_id = uq.object_id AND uq.type = 'UQ'
+            LEFT JOIN ${quoteIdentifier(targetDatabase)}.sys.check_constraints ck ON c.object_id = ck.object_id
             WHERE c.parent_object_id = OBJECT_ID(QUOTENAME(@targetSchema) + '.' + QUOTENAME(@targetTable))
             AND c.type IN ('PK', 'F', 'UQ', 'C')
         `);
@@ -582,9 +583,9 @@ async function compareViews(
             .input('targetSchema', targetSchema)
             .query(`
             SELECT v.name AS viewName, m.definition
-            FROM [${targetDatabase}].sys.views v
-            INNER JOIN [${targetDatabase}].sys.sql_modules m ON v.object_id = m.object_id
-            INNER JOIN [${targetDatabase}].sys.schemas s ON v.schema_id = s.schema_id
+            FROM ${quoteIdentifier(targetDatabase)}.sys.views v
+            INNER JOIN ${quoteIdentifier(targetDatabase)}.sys.sql_modules m ON v.object_id = m.object_id
+            INNER JOIN ${quoteIdentifier(targetDatabase)}.sys.schemas s ON v.schema_id = s.schema_id
             WHERE s.name = @targetSchema
             ORDER BY v.name
         `);
@@ -672,9 +673,9 @@ async function compareProcedures(
             .input('targetSchema', targetSchema)
             .query(`
             SELECT p.name AS procedureName, m.definition
-            FROM [${targetDatabase}].sys.procedures p
-            INNER JOIN [${targetDatabase}].sys.sql_modules m ON p.object_id = m.object_id
-            INNER JOIN [${targetDatabase}].sys.schemas s ON p.schema_id = s.schema_id
+            FROM ${quoteIdentifier(targetDatabase)}.sys.procedures p
+            INNER JOIN ${quoteIdentifier(targetDatabase)}.sys.sql_modules m ON p.object_id = m.object_id
+            INNER JOIN ${quoteIdentifier(targetDatabase)}.sys.schemas s ON p.schema_id = s.schema_id
             WHERE s.name = @targetSchema
             AND p.type IN ('P', 'FN', 'TF')
             AND p.name NOT LIKE 'sp_%'
