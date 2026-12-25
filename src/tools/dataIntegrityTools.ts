@@ -1,20 +1,144 @@
 import { getPool } from '../config/database';
-import {
-    DataIntegrityReport,
-    DuplicateIssue,
-    ForeignKeyViolation,
-    NullViolation,
-    ToolResult,
-} from '../types';
+import { DataIntegrityReport, DuplicateIssue, ForeignKeyViolation, NullViolation, ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { quoteIdentifier } from '../utils/sqlQuote';
+import { quoteTableName } from './columnTools';
+
+type Pool = Awaited<ReturnType<typeof getPool>>;
+
+interface ColumnInfo {
+    Name: string;
+    TypeName: string;
+    IsNullable: boolean;
+    IsIdentity: boolean;
+    IsComputed: boolean;
+}
+
+interface ForeignKeyColumn {
+    ConstraintName: string;
+    ParentColumn: string;
+    ReferencedSchema: string;
+    ReferencedTable: string;
+    ReferencedColumn: string;
+}
+
+/** Types that GROUP BY cannot compare, or that are unique by construction. */
+const NOT_GROUPABLE = new Set(['text', 'ntext', 'image', 'xml', 'geography', 'geometry', 'timestamp']);
 
 /**
- * Validate data integrity for a table
- * @param tableName Name of the table
- * @param schema Schema name (default: dbo)
- * @param checkFK Check foreign key violations (default: true)
- * @param checkDuplicates Check duplicate records (default: true)
- * @param checkNulls Check null violations (default: true)
+ * Orphan rows can exist only when a foreign key is disabled or was added WITH NOCHECK;
+ * the engine guarantees none for trusted keys, so only those keys are scanned.
+ */
+async function findForeignKeyViolations(pool: Pool, table: string): Promise<ForeignKeyViolation[]> {
+    const fkResult = await pool.request().input('objectName', table).query<ForeignKeyColumn>(`
+        SELECT
+            fk.name AS ConstraintName,
+            pc.name AS ParentColumn,
+            OBJECT_SCHEMA_NAME(fk.referenced_object_id) AS ReferencedSchema,
+            OBJECT_NAME(fk.referenced_object_id) AS ReferencedTable,
+            rc.name AS ReferencedColumn
+        FROM sys.foreign_keys fk
+        INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
+        INNER JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
+        INNER JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+        WHERE fk.parent_object_id = OBJECT_ID(@objectName)
+            AND (fk.is_disabled = 1 OR fk.is_not_trusted = 1)
+        ORDER BY fk.name, fkc.constraint_column_id
+    `);
+
+    const byConstraint = new Map<string, ForeignKeyColumn[]>();
+    for (const row of fkResult.recordset) {
+        byConstraint.set(row.ConstraintName, [...(byConstraint.get(row.ConstraintName) ?? []), row]);
+    }
+
+    const violations: ForeignKeyViolation[] = [];
+    for (const [constraintName, columns] of byConstraint) {
+        const parent = columns.map((c) => `c.${quoteIdentifier(c.ParentColumn)}`);
+        const referenced = quoteTableName(columns[0].ReferencedSchema, columns[0].ReferencedTable);
+        const orphanFilter = `
+            FROM ${table} c
+            WHERE ${parent.map((p) => `${p} IS NOT NULL`).join(' AND ')}
+                AND NOT EXISTS (
+                    SELECT 1 FROM ${referenced} r
+                    WHERE ${columns.map((col, i) => `r.${quoteIdentifier(col.ReferencedColumn)} = ${parent[i]}`).join(' AND ')}
+                )`;
+        const countResult = await pool.request().query<{ OrphanCount: number }>(`SELECT COUNT_BIG(*) AS OrphanCount ${orphanFilter}`);
+        const orphanCount = Number(countResult.recordset[0]?.OrphanCount ?? 0);
+        if (orphanCount === 0) {
+            continue;
+        }
+        const display = parent.map((p) => `CAST(${p} AS NVARCHAR(200))`).join(` + N', ' + `);
+        const sampleResult = await pool.request().query<{ Value: string }>(`SELECT DISTINCT TOP (5) ${display} AS Value ${orphanFilter}`);
+        violations.push({
+            constraintName,
+            column: columns.map((c) => c.ParentColumn).join(', '),
+            referencedTable: `${columns[0].ReferencedSchema}.${columns[0].ReferencedTable}`,
+            referencedColumn: columns.map((c) => c.ReferencedColumn).join(', '),
+            orphanCount,
+            sampleValues: sampleResult.recordset.map((r) => r.Value),
+        });
+    }
+    return violations;
+}
+
+/** Rows that are identical in every comparable, non-identity, non-computed column. */
+async function findDuplicateRows(pool: Pool, table: string, columns: ColumnInfo[]): Promise<DuplicateIssue[]> {
+    const names = columns
+        .filter((c) => !c.IsIdentity && !c.IsComputed && !NOT_GROUPABLE.has(c.TypeName.toLowerCase()))
+        .map((c) => c.Name);
+    if (names.length === 0) {
+        return [];
+    }
+    const list = names.map(quoteIdentifier).join(', ');
+    const totals = await pool.request().query<{ ExtraRows: number }>(`
+        SELECT ISNULL(SUM(Copies - 1), 0) AS ExtraRows
+        FROM (SELECT COUNT_BIG(*) AS Copies FROM ${table} GROUP BY ${list} HAVING COUNT_BIG(*) > 1) d
+    `);
+    const extraRows = Number(totals.recordset[0]?.ExtraRows ?? 0);
+    if (extraRows === 0) {
+        return [];
+    }
+    const samples = await pool.request().query(`
+        SELECT TOP (3) ${list}, COUNT_BIG(*) AS [_copies]
+        FROM ${table}
+        GROUP BY ${list}
+        HAVING COUNT_BIG(*) > 1
+        ORDER BY COUNT_BIG(*) DESC
+    `);
+    return [{ columns: names, duplicateCount: extraRows, sampleRows: samples.recordset as Record<string, unknown>[] }];
+}
+
+/**
+ * NULL counts in nullable columns. NOT NULL columns are enforced by the engine and
+ * cannot hold NULLs, so they are not scanned.
+ */
+async function findNullColumns(pool: Pool, table: string, columns: ColumnInfo[]): Promise<NullViolation[]> {
+    const nullable = columns.filter((c) => c.IsNullable);
+    if (nullable.length === 0) {
+        return [];
+    }
+    const sums = nullable.map((c, i) => `SUM(CASE WHEN ${quoteIdentifier(c.Name)} IS NULL THEN 1 ELSE 0 END) AS [n${i}]`);
+    const result = await pool.request().query<Record<string, number | null>>(`SELECT ${sums.join(', ')} FROM ${table}`);
+    const row = result.recordset[0] ?? {};
+    return nullable
+        .map((c, i) => ({ columnName: c.Name, constraintType: 'NULLABLE', actualNullCount: Number(row[`n${i}`] ?? 0) }))
+        .filter((v) => v.actualNullCount > 0);
+}
+
+async function readColumns(pool: Pool, objectName: string): Promise<ColumnInfo[]> {
+    const result = await pool.request().input('objectName', objectName).query<ColumnInfo>(`
+        SELECT c.name AS Name, TYPE_NAME(c.user_type_id) AS TypeName,
+               c.is_nullable AS IsNullable, c.is_identity AS IsIdentity, c.is_computed AS IsComputed
+        FROM sys.columns c
+        WHERE c.object_id = OBJECT_ID(@objectName, 'U')
+        ORDER BY c.column_id
+    `);
+    return result.recordset;
+}
+
+/**
+ * Validate data integrity for a table: orphans under untrusted or disabled foreign keys,
+ * fully duplicated rows, and NULLs in nullable columns.
  */
 export async function validateDataIntegrity(
     tableName: string,
@@ -26,20 +150,10 @@ export async function validateDataIntegrity(
     try {
         const schemaName = schema || 'dbo';
         const pool = await getPool();
+        const table = quoteTableName(schemaName, tableName);
+        const columns = await readColumns(pool, table);
 
-        // Verify table exists
-        const verifyResult = await pool
-            .request()
-            .input('schema', schemaName)
-            .input('table', tableName)
-            .query<{ Exists: number }>(`
-            SELECT 1 AS Exists
-            FROM sys.tables t
-            INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
-            WHERE s.name = @schema AND t.name = @table
-        `);
-
-        if (verifyResult.recordset.length === 0) {
+        if (columns.length === 0) {
             return {
                 success: false,
                 error: {
@@ -50,213 +164,40 @@ export async function validateDataIntegrity(
             };
         }
 
-        const foreignKeyViolations: ForeignKeyViolation[] = [];
-        const duplicateRecords: DuplicateIssue[] = [];
-        const nullViolations: NullViolation[] = [];
+        const foreignKeyViolations = checkFK ? await findForeignKeyViolations(pool, table) : [];
+        const duplicateRecords = checkDuplicates ? await findDuplicateRows(pool, table, columns) : [];
+        const nullViolations = checkNulls ? await findNullColumns(pool, table, columns) : [];
+
         const recommendations: string[] = [];
-
-        // Check foreign key violations
-        if (checkFK) {
-            const fkResult = await pool
-                .request()
-                .input('schema', schemaName)
-                .input('table', tableName)
-                .query<{
-                    ConstraintName: string;
-                    ColumnName: string;
-                    ReferencedTable: string;
-                    ReferencedColumn: string;
-                    OrphanCount: number;
-                }>(`
-                SELECT
-                    fk.name AS ConstraintName,
-                    c.name AS ColumnName,
-                    OBJECT_NAME(fk.referenced_object_id) AS ReferencedTable,
-                    COL_NAME(fc.referenced_object_id, fc.referenced_column_id) AS ReferencedColumn,
-                    COUNT(*) AS OrphanCount
-                FROM sys.foreign_keys fk
-                INNER JOIN sys.foreign_key_columns fc ON fk.object_id = fc.constraint_object_id
-                INNER JOIN sys.columns c ON fc.parent_object_id = c.object_id AND fc.parent_column_id = c.column_id
-                INNER JOIN sys.tables t ON fk.parent_object_id = t.object_id
-                INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
-                WHERE s.name = @schema AND t.name = @table
-                    AND NOT EXISTS (
-                        SELECT 1
-                        FROM sys.tables rt
-                        INNER JOIN sys.columns rc ON rt.object_id = rc.object_id
-                        WHERE rt.object_id = fk.referenced_object_id
-                            AND rc.column_id = fc.referenced_column_id
-                    )
-                GROUP BY fk.name, c.name, fk.referenced_object_id
-                HAVING COUNT(*) > 0
-            `);
-
-            for (const row of fkResult.recordset) {
-                // Get sample orphan values
-                const sampleResult = await pool
-                    .request()
-                    .input('schema', schemaName)
-                    .input('table', tableName)
-                    .input('column', row.ColumnName)
-                    .input('limit', 5)
-                    .query<{ Value: string }>(`
-                    SELECT TOP (@limit) CAST([@column] AS VARCHAR(MAX)) AS Value
-                    FROM [@schema].[@table]
-                    WHERE [@column] IS NOT NULL
-                    GROUP BY [@column]
-                    HAVING COUNT(*) > 1
-                `);
-
-                foreignKeyViolations.push({
-                    constraintName: row.ConstraintName,
-                    column: row.ColumnName,
-                    referencedTable: row.ReferencedTable,
-                    referencedColumn: row.ReferencedColumn,
-                    orphanCount: row.OrphanCount,
-                    sampleValues: sampleResult.recordset.map((r) => r.Value),
-                });
-            }
-
-            if (foreignKeyViolations.length > 0) {
-                recommendations.push(
-                    `Found ${foreignKeyViolations.length} foreign key violations. Consider creating missing referenced tables or updating constraint definitions.`
-                );
-            }
+        if (foreignKeyViolations.length > 0) {
+            recommendations.push(
+                `Found orphan rows under ${foreignKeyViolations.length} untrusted or disabled foreign key(s). Fix the rows, then re-enable with ALTER TABLE ... WITH CHECK CHECK CONSTRAINT.`
+            );
         }
-
-        // Check duplicate records
-        if (checkDuplicates) {
-            const dupResult = await pool
-                .request()
-                .input('schema', schemaName)
-                .input('table', tableName)
-                .query<{
-                    Columns: string;
-                    DuplicateCount: number;
-                }>(`
-                WITH Duplicates AS (
-                    SELECT 
-                        STRING_AGG(c.name, ', ') AS Columns,
-                        COUNT(*) AS DuplicateCount
-                    FROM [@schema].[@table] t
-                    CROSS APPLY (
-                        SELECT name FROM sys.columns 
-                        WHERE object_id = OBJECT_ID('[@schema].[@table]')
-                        AND is_identity = 0
-                    ) c
-                    GROUP BY STRING_AGG(c.name, ', ')
-                    HAVING COUNT(*) > 1
-                )
-                SELECT TOP 10 Columns, DuplicateCount
-                FROM Duplicates
-                ORDER BY DuplicateCount DESC
-            `);
-
-            for (const row of dupResult.recordset) {
-                // Get sample duplicate rows
-                const sampleResult = await pool
-                    .request()
-                    .input('schema', schemaName)
-                    .input('table', tableName)
-                    .input('columns', row.Columns)
-                    .input('limit', 3)
-                    .query(`
-                    SELECT TOP (@limit) *
-                    FROM [@schema].[@table]
-                    WHERE EXISTS (
-                        SELECT 1
-                        FROM [@schema].[@table] t2
-                        WHERE [@columns] IN (
-                            SELECT [@columns]
-                            FROM [@schema].[@table]
-                            GROUP BY [@columns]
-                            HAVING COUNT(*) > 1
-                        )
-                    )
-                `);
-
-                duplicateRecords.push({
-                    columns: row.Columns.split(', '),
-                    duplicateCount: row.DuplicateCount,
-                    sampleRows: sampleResult.recordset as Record<string, unknown>[],
-                });
-            }
-
-            if (duplicateRecords.length > 0) {
-                recommendations.push(
-                    `Found duplicate records in ${duplicateRecords.length} column sets. Consider adding unique constraints or deduplication logic.`
-                );
-            }
+        if (duplicateRecords.length > 0) {
+            recommendations.push(
+                `Found ${duplicateRecords[0].duplicateCount} fully duplicated row(s). Consider a primary key or unique constraint.`
+            );
         }
-
-        // Check null violations for NOT NULL columns
-        if (checkNulls) {
-            const nullResult = await pool
-                .request()
-                .input('schema', schemaName)
-                .input('table', tableName)
-                .query<{
-                    ColumnName: string;
-                    ConstraintType: string;
-                    NullCount: number;
-                }>(`
-                SELECT
-                    c.name AS ColumnName,
-                    CASE 
-                        WHEN pk.column_id IS NOT NULL THEN 'PRIMARY KEY'
-                        ELSE 'NOT NULL'
-                    END AS ConstraintType,
-                    ISNULL(SUM(CASE WHEN t.[@column] IS NULL THEN 1 ELSE 0 END), 0) AS NullCount
-                FROM sys.columns c
-                LEFT JOIN sys.index_columns pk ON c.object_id = pk.object_id AND c.column_id = pk.column_id AND pk.is_primary_key = 1
-                CROSS JOIN (
-                    SELECT TOP 1 * FROM [@schema].[@table]
-                ) t
-                WHERE c.object_id = OBJECT_ID('[@schema].[@table]')
-                    AND (c.is_nullable = 0 OR pk.column_id IS NOT NULL)
-                GROUP BY c.name, pk.column_id
-                HAVING SUM(CASE WHEN t.[@column] IS NULL THEN 1 ELSE 0 END) > 0
-            `);
-
-            for (const row of nullResult.recordset) {
-                nullViolations.push({
-                    columnName: row.ColumnName,
-                    constraintType: row.ConstraintType,
-                    actualNullCount: row.NullCount,
-                });
-            }
-
-            if (nullViolations.length > 0) {
-                recommendations.push(
-                    `Found ${nullViolations.length} null violations for NOT NULL/PK columns. Review data integrity.`
-                );
-            }
+        if (nullViolations.length > 0) {
+            recommendations.push(
+                `${nullViolations.length} nullable column(s) contain NULLs. Review whether they should be NOT NULL.`
+            );
         }
-
-        // Calculate integrity score (0-100)
-        const issues =
-            foreignKeyViolations.length +
-            duplicateRecords.length +
-            nullViolations.length;
-        const integrityScore = Math.max(0, 100 - issues * 5);
-
         if (recommendations.length === 0) {
             recommendations.push('No data integrity issues detected.');
         }
 
+        const issues = foreignKeyViolations.length + duplicateRecords.length + nullViolations.length;
         const report: DataIntegrityReport = {
             schema: schemaName,
-            tableName: tableName,
-            integrityScore,
-            foreignKeyViolations: foreignKeyViolations.map((fk) => ({
-                ...fk,
-                constraintName: fk.constraintName,
-            })),
+            tableName,
+            integrityScore: Math.max(0, 100 - issues * 5),
+            foreignKeyViolations,
             duplicateRecords,
             nullViolations,
             recommendations,
         };
-
         return { success: true, data: report };
     } catch (err) {
         return mapSqlError(err);

@@ -24,7 +24,7 @@ export async function getColumnUsage(
             .input('table', tableName)
             .input('column', columnName)
             .query<{ Exists: number }>(`
-            SELECT 1 AS Exists
+            SELECT 1 AS [Exists]
             FROM sys.columns c
             INNER JOIN sys.tables t ON c.object_id = t.object_id
             INNER JOIN sys.schemas s ON t.schema_id = s.schema_id

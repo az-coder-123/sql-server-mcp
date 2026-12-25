@@ -26,7 +26,7 @@ export async function analyzeTable(
             .input('schema', schemaName)
             .input('table', tableName)
             .query<{ RowCount: number }>(`
-            SELECT COUNT(*) AS RowCount
+            SELECT COUNT(*) AS [RowCount]
             FROM [${schemaName}].[${tableName}]
         `);
 

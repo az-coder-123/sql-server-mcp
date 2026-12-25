@@ -11,15 +11,27 @@
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "smoke:stdio": "node scripts/smoke-stdio.mjs",
+    "test:coverage": "vitest run --coverage"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/az-coder-123/sql-server-mcp.git"
   },
-  "keywords": ["mcp", "sql-server", "mssql", "ai", "copilot", "claude", "cursor", "cline"],
+  "keywords": [
+    "mcp",
+    "sql-server",
+    "mssql",
+    "ai",
+    "copilot",
+    "claude",
+    "cursor",
+    "cline"
+  ],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "commonjs",
   "bugs": {
     "url": "https://github.com/az-coder-123/sql-server-mcp/issues"
@@ -38,6 +50,7 @@
     "@types/express": "^5.0.6",
     "@types/mssql": "^9.1.9",
     "@types/node": "^25.5.0",
+    "@vitest/coverage-v8": "^4.1.12",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.0"

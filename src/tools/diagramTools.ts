@@ -27,7 +27,7 @@ export async function createEntityRelationshipDiagram(
             .request()
             .input('schema', schemaName)
             .query<{ exists: number }>(`
-            SELECT 1 AS exists
+            SELECT 1 AS [exists]
             FROM sys.schemas
             WHERE name = @schema
         `);
@@ -65,9 +65,10 @@ export async function createEntityRelationshipDiagram(
                 .request()
                 .input('schema', schemaName)
                 .input('table', tableName)
-                .query<{ columnName: string; isPk: number }>(`
-                SELECT 
+                .query<{ columnName: string; dataType: string; isPk: number }>(`
+                SELECT
                     c.name AS columnName,
+                    TYPE_NAME(c.user_type_id) AS dataType,
                     ic.index_id AS isPk
                 FROM sys.columns c
                 LEFT JOIN sys.indexes i ON i.object_id = c.object_id AND i.is_primary_key = 1
@@ -86,6 +87,7 @@ export async function createEntityRelationshipDiagram(
                 id: `${schemaName}.${tableName}`,
                 name: tableName,
                 columns,
+                columnTypes: columnsResult.recordset.map((r) => r.dataType),
                 isView: false,
             });
         }
@@ -111,8 +113,8 @@ export async function createEntityRelationshipDiagram(
                     .request()
                     .input('schema', schemaName)
                     .input('view', viewName)
-                    .query<{ columnName: string }>(`
-                    SELECT c.name AS columnName
+                    .query<{ columnName: string; dataType: string }>(`
+                    SELECT c.name AS columnName, TYPE_NAME(c.user_type_id) AS dataType
                     FROM sys.columns c
                     WHERE c.object_id = OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@view))
                     ORDER BY c.column_id
@@ -124,6 +126,7 @@ export async function createEntityRelationshipDiagram(
                     id: `${schemaName}.${viewName}`,
                     name: viewName,
                     columns,
+                    columnTypes: columnsResult.recordset.map((r) => r.dataType),
                     isView: true,
                 });
             }
@@ -133,6 +136,7 @@ export async function createEntityRelationshipDiagram(
         const fksResult = await pool
             .request()
             .input('schema', schemaName)
+            .input('includeViews', includeViews ? 1 : 0)
             .query<{
                 parentTable: string;
                 parentColumn: string;
@@ -215,119 +219,108 @@ export async function createEntityRelationshipDiagram(
     }
 }
 
-function generateMermaidDiagram(tables: TableNode[], relationships: RelationshipEdge[]): string {
-    let lines: string[] = ['erDiagram'];
+/** Name after the "schema." prefix of a node id (table names may contain dots). */
+function nodeName(id: string): string {
+    return id.slice(id.indexOf('.') + 1);
+}
 
-    // Add tables and columns
+/** Mermaid entity and attribute names allow letters, digits, _ and -. */
+function mermaidName(name: string): string {
+    return name.replace(/[^\w-]/g, '_');
+}
+
+function columnName(column: string): string {
+    return column.replace(/ PK$/, '');
+}
+
+function isPrimaryKey(column: string): boolean {
+    return column.endsWith(' PK');
+}
+
+/**
+ * Relationship lines point from the referenced table (the "one" side) to the table that
+ * holds the foreign key (the "many" side, or "one" for a unique foreign key).
+ */
+function generateMermaidDiagram(tables: TableNode[], relationships: RelationshipEdge[]): string {
+    const lines: string[] = ['erDiagram'];
+
     for (const table of tables) {
-        const tableType = table.isView ? 'VIEW' : 'TABLE';
-        lines.push(`    ${table.name} {"${tableType}"}`);
-        for (const column of table.columns) {
-            lines.push(`        ${table.name} ||--o{ ${column}`);
-        }
+        lines.push(`    ${mermaidName(table.name)} {`);
+        table.columns.forEach((column, i) => {
+            const type = mermaidName(table.columnTypes?.[i] ?? 'column');
+            const comment = table.isView && i === 0 ? ' "view"' : '';
+            lines.push(`        ${type} ${mermaidName(columnName(column))}${isPrimaryKey(column) ? ' PK' : ''}${comment}`);
+        });
+        lines.push('    }');
     }
 
-    // Add relationships
     for (const rel of relationships) {
-        const fromName = rel.from.split('.')[1];
-        const toName = rel.to.split('.')[1];
-
-        let cardinality: string;
-        if (rel.type === 'one-to-one') {
-            cardinality = '||--||';
-        } else if (rel.type === 'one-to-many') {
-            cardinality = '||--o{';
-        } else {
-            cardinality = '}o--o{';
-        }
-
-        lines.push(`    ${fromName} ${cardinality} ${toName} : "${rel.label}"`);
+        const cardinality = rel.type === 'one-to-one' ? '||--o|' : rel.type === 'one-to-many' ? '||--o{' : '}o--o{';
+        const label = rel.label.replace(/"/g, "'");
+        lines.push(`    ${mermaidName(nodeName(rel.to))} ${cardinality} ${mermaidName(nodeName(rel.from))} : "${label}"`);
     }
 
     return lines.join('\n');
 }
 
 function generatePlantUMLDiagram(tables: TableNode[], relationships: RelationshipEdge[]): string {
-    let lines: string[] = ['@startuml', 'hide circle', 'skinparam linetype ortho'];
+    const lines: string[] = ['@startuml', 'hide circle', 'skinparam linetype ortho'];
+    const alias = (name: string) => `e_${name.replace(/\W/g, '_')}`;
 
-    // Add tables
     for (const table of tables) {
-        const tableType = table.isView ? '<<VIEW>>' : '';
-        lines.push(`entity "${table.name}" ${tableType} {`);
-
-        for (const column of table.columns) {
-            const colName = column.replace(' PK', '').replace(' FK', '');
-            const isPk = column.includes(' PK');
-            const fk = column.includes(' FK');
-            const modifiers = isPk ? '* ' : fk ? '?' : '';
-            lines.push(`    ${modifiers}${colName}`);
-        }
-
+        const stereotype = table.isView ? ' <<VIEW>>' : '';
+        lines.push(`entity "${table.name.replace(/"/g, "'")}" as ${alias(table.name)}${stereotype} {`);
+        table.columns.forEach((column, i) => {
+            const type = table.columnTypes?.[i] ? ` : ${table.columnTypes[i]}` : '';
+            lines.push(`    ${isPrimaryKey(column) ? '* ' : ''}${columnName(column)}${type}`);
+        });
         lines.push('}');
     }
 
-    // Add relationships
     for (const rel of relationships) {
-        const fromName = rel.from.split('.')[1];
-        const toName = rel.to.split('.')[1];
-
-        let cardinality: string;
-        if (rel.type === 'one-to-one') {
-            cardinality = '"1..1" -- "1..1"';
-        } else if (rel.type === 'one-to-many') {
-            cardinality = '"1..1" -- "0..*"';
-        } else {
-            cardinality = '"0..*" -- "0..*"';
-        }
-
-        lines.push(`${fromName} ${cardinality} ${toName} : ${rel.label}`);
+        const cardinality = rel.type === 'one-to-one' ? '||--o|' : rel.type === 'one-to-many' ? '||--o{' : '}o--o{';
+        lines.push(`${alias(nodeName(rel.to))} ${cardinality} ${alias(nodeName(rel.from))} : ${rel.label}`);
     }
 
     lines.push('@enduml');
     return lines.join('\n');
 }
 
+/** Escapes text for Graphviz HTML-like labels. */
+function htmlEscape(text: string): string {
+    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** Escapes text for a double-quoted Graphviz ID or label. */
+function dotQuote(text: string): string {
+    return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
 function generateDotDiagram(tables: TableNode[], relationships: RelationshipEdge[]): string {
-    let lines: string[] = [
+    const lines: string[] = [
         'digraph ERD {',
         '    rankdir=LR;',
         '    node [shape=plaintext, fontsize=10];',
         '    edge [fontsize=9];',
     ];
 
-    // Add tables
     for (const table of tables) {
         const tableType = table.isView ? ' (VIEW)' : '';
-        lines.push(`    "${table.name}" [label=<`);
+        lines.push(`    ${dotQuote(table.name)} [label=<`);
         lines.push(`        <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0">`);
-        lines.push(`            <TR><TD BGCOLOR="#DDDDDD">${table.name}${tableType}</TD></TR>`);
-
+        lines.push(`            <TR><TD BGCOLOR="#DDDDDD">${htmlEscape(table.name)}${tableType}</TD></TR>`);
         for (const column of table.columns) {
-            const colName = column.replace(' PK', '').replace(' FK', '');
-            const isPk = column.includes(' PK');
-            const fk = column.includes(' FK');
-            const color = isPk ? '#FFD700' : fk ? '#87CEEB' : '#FFFFFF';
-            lines.push(`            <TR><TD BGCOLOR="${color}">${colName}</TD></TR>`);
+            const color = isPrimaryKey(column) ? '#FFD700' : '#FFFFFF';
+            lines.push(`            <TR><TD BGCOLOR="${color}">${htmlEscape(columnName(column))}</TD></TR>`);
         }
-
         lines.push(`        </TABLE>>];`);
     }
 
-    // Add relationships
     for (const rel of relationships) {
-        const fromName = rel.from.split('.')[1];
-        const toName = rel.to.split('.')[1];
-
-        let label: string;
-        if (rel.type === 'one-to-one') {
-            label = `[1..1]`;
-        } else if (rel.type === 'one-to-many') {
-            label = `[1..1] [0..*]`;
-        } else {
-            label = `[0..*] [0..*]`;
-        }
-
-        lines.push(`    "${fromName}" -> "${toName}" [label="${rel.label}\\n${label}"];`);
+        const cardinality = rel.type === 'one-to-one' ? '[1..1]' : rel.type === 'one-to-many' ? '[1..1] [0..*]' : '[0..*] [0..*]';
+        lines.push(
+            `    ${dotQuote(nodeName(rel.from))} -> ${dotQuote(nodeName(rel.to))} [label=${dotQuote(`${rel.label}\n${cardinality}`)}];`
+        );
     }
 
     lines.push('}');

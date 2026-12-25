@@ -1,6 +1,7 @@
 import { getPool } from '../config/database';
 import { ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { quoteNString, toSqlInt } from '../utils/sqlQuote';
 
 /**
  * Find unused stored procedures (not executed recently or never executed)
@@ -10,6 +11,7 @@ export async function findUnusedStoredProcedures(
     unusedDays: number = 30
 ): Promise<ToolResult> {
     try {
+        const days = toSqlInt(unusedDays, 30, 1, 36500);
         const pool = await getPool();
 
         // Get all stored procedures with their execution stats
@@ -24,7 +26,7 @@ export async function findUnusedStoredProcedures(
                 CASE 
                     WHEN ps.execution_count IS NULL THEN 'Never Executed'
                     WHEN ps.last_execution_time IS NULL THEN 'Never Executed'
-                    WHEN ps.last_execution_time < DATEADD(DAY, -${unusedDays}, GETDATE()) THEN 'Unused (>${unusedDays} days)'
+                    WHEN ps.last_execution_time < DATEADD(DAY, -${days}, GETDATE()) THEN 'Unused (>${days} days)'
                     ELSE 'Active'
                 END AS usageStatus,
                 DATEDIFF(DAY, ISNULL(ps.last_execution_time, p.create_date), GETDATE()) AS daysSinceLastUse
@@ -33,7 +35,7 @@ export async function findUnusedStoredProcedures(
             LEFT JOIN sys.dm_exec_procedure_stats ps 
                 ON p.object_id = ps.object_id 
                 AND ps.database_id = DB_ID()
-            WHERE s.name = '${schema}'
+            WHERE s.name = ${quoteNString(schema)}
                 AND p.is_ms_shipped = 0
             ORDER BY 
                 CASE 
@@ -60,7 +62,7 @@ export async function findUnusedStoredProcedures(
             FROM sys.parameters p
             INNER JOIN sys.procedures pr ON p.object_id = pr.object_id
             INNER JOIN sys.schemas s ON pr.schema_id = s.schema_id
-            WHERE s.name = '${schema}'
+            WHERE s.name = ${quoteNString(schema)}
                 AND pr.is_ms_shipped = 0
             ORDER BY pr.name, p.parameter_id
         `);
@@ -158,7 +160,7 @@ export async function listTriggers(
             INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
             LEFT JOIN sys.sql_modules m ON tr.object_id = m.object_id
             WHERE tr.is_ms_shipped = 0
-                AND s.name = '${schema}'
+                AND s.name = ${quoteNString(schema)}
             ORDER BY OBJECT_NAME(tr.parent_id), tr.name
         `);
 
@@ -173,7 +175,7 @@ export async function listTriggers(
             INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
             LEFT JOIN sys.sql_expression_dependencies sed ON tr.object_id = sed.referencing_id
             WHERE tr.is_ms_shipped = 0
-                AND s.name = '${schema}'
+                AND s.name = ${quoteNString(schema)}
             ORDER BY tr.name, sed.referenced_entity_name
         `);
 
@@ -259,7 +261,7 @@ export async function auditUserPermissions(
     try {
         const pool = await getPool();
 
-        const userFilter = userName ? `AND dp.name = '${userName}'` : '';
+        const userFilter = userName ? `AND dp.name = ${quoteNString(userName)}` : '';
 
         // Get all database users and their roles
         const users = await pool.request().query(`
@@ -291,7 +293,7 @@ export async function auditUserPermissions(
             WHERE dp.type IN ('S', 'U', 'G')
                 AND dp.is_fixed_role = 0
                 AND dp.name NOT IN ('dbo', 'guest', 'INFORMATION_SCHEMA', 'sys')
-                ${userFilter.replace('dp.name', 'dp.name')}
+                ${userFilter}
             ORDER BY dp.name, r.name
         `);
 
@@ -311,7 +313,7 @@ export async function auditUserPermissions(
             WHERE dp.type IN ('S', 'U', 'G')
                 AND dp.is_fixed_role = 0
                 AND dp.name NOT IN ('dbo', 'guest', 'INFORMATION_SCHEMA', 'sys', 'public')
-                ${userFilter.replace('dp.name', 'dp.name')}
+                ${userFilter}
             ORDER BY dp.name, o.name, p.permission_name
         `);
 
@@ -337,7 +339,7 @@ export async function auditUserPermissions(
                 AND sp.sid IS NULL
                 AND dp.name NOT IN ('dbo', 'guest', 'INFORMATION_SCHEMA', 'sys', 'public')
                 AND dp.is_fixed_role = 0
-                ${userFilter.replace('dp.name', 'dp.name')}
+                ${userFilter}
         `);
 
         return {

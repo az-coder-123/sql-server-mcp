@@ -21,7 +21,7 @@ export async function getTableDependencies(
             .input('schema', schemaName)
             .input('table', tableName)
             .query<{ Exists: number }>(`
-            SELECT 1 AS Exists
+            SELECT 1 AS [Exists]
             FROM sys.tables t
             INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
             WHERE s.name = @schema AND t.name = @table

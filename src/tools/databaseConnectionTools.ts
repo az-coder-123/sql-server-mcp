@@ -1,6 +1,7 @@
 import { getPool } from '../config/database';
 import { ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { quoteIdentifier } from '../utils/sqlQuote';
 
 /**
  * Check active connections to a database
@@ -146,7 +147,7 @@ export async function disconnectDatabaseUsers(
         const connectionCount = currentConnections.recordset[0].connectionCount;
 
         // Build ALTER DATABASE command
-        let alterCommand = `ALTER DATABASE [${databaseName}] SET ${mode}`;
+        let alterCommand = `ALTER DATABASE ${quoteIdentifier(databaseName)} SET ${mode}`;
         if (mode === 'SINGLE_USER' && rollbackImmediate) {
             alterCommand += ' WITH ROLLBACK IMMEDIATE';
         }
@@ -168,7 +169,7 @@ export async function disconnectDatabaseUsers(
             },
         };
     } catch (err) {
-        return mapSqlError(err, `ALTER DATABASE [${databaseName}] SET ${mode}`);
+        return mapSqlError(err, `ALTER DATABASE [${databaseName}] SET ${mode}`); // message only, never executed
     }
 }
 

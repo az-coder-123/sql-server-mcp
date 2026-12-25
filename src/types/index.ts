@@ -398,6 +398,8 @@ export interface TableNode {
     id: string;
     name: string;
     columns: string[];
+    /** SQL type name of each entry in `columns`, same order. */
+    columnTypes?: string[];
     isView: boolean;
 }
 

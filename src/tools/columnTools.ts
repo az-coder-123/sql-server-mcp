@@ -1,50 +1,140 @@
 import { getPool } from '../config/database';
-import {
-    ColumnDistribution,
-    NumericStats,
-    PatternMatch,
-    StringStats,
-    ToolResult,
-    ValueCount,
-} from '../types';
+import { ColumnDistribution, NumericStats, PatternMatch, StringStats, ToolResult, ValueCount } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
+import { quoteIdentifier, toSqlInt } from '../utils/sqlQuote';
+
+type Pool = Awaited<ReturnType<typeof getPool>>;
+
+const NUMERIC_TYPES = new Set(['tinyint', 'smallint', 'int', 'bigint', 'decimal', 'numeric', 'float', 'real', 'money', 'smallmoney']);
+const STRING_TYPES = new Set(['char', 'varchar', 'nchar', 'nvarchar', 'text', 'ntext']);
 
 /**
- * Get detailed distribution statistics for a specific column
- * @param tableName Name of the table
- * @param columnName Name of the column
- * @param schema Schema name (default: dbo)
- * @param topN Number of top values to return (default: 20)
- * @param includeHistogram Include histogram analysis (default: false)
+ * Expression usable in COUNT(DISTINCT), GROUP BY and LEN for a quoted column.
+ * Legacy LOB, xml and spatial types cannot be compared directly, so they are converted.
+ */
+export function comparableExpression(column: string, dataType: string): string {
+    switch (dataType.toLowerCase()) {
+        case 'text':
+            return `CAST(${column} AS VARCHAR(MAX))`;
+        case 'ntext':
+        case 'xml':
+            return `CAST(${column} AS NVARCHAR(MAX))`;
+        case 'image':
+            return `CAST(${column} AS VARBINARY(MAX))`;
+        case 'geography':
+        case 'geometry':
+            return `${column}.STAsText()`;
+        case 'hierarchyid':
+            return `${column}.ToString()`;
+        default:
+            return column;
+    }
+}
+
+/** Quoted two-part name: [schema].[table]. */
+export function quoteTableName(schema: string, table: string): string {
+    return `${quoteIdentifier(schema)}.${quoteIdentifier(table)}`;
+}
+
+async function readNumericStats(pool: Pool, table: string, col: string): Promise<NumericStats> {
+    const result = await pool.request().query<{ Min: number; Max: number; Avg: number; StdDev: number | null; Median: number | null }>(`
+        SELECT
+            MIN(${col}) AS [Min],
+            MAX(${col}) AS [Max],
+            AVG(CAST(${col} AS FLOAT)) AS [Avg],
+            STDEV(${col}) AS StdDev,
+            (SELECT TOP 1 PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ${col}) OVER ()
+             FROM ${table} WHERE ${col} IS NOT NULL) AS Median
+        FROM ${table}
+        WHERE ${col} IS NOT NULL
+    `);
+    const row = result.recordset[0];
+    return {
+        min: row?.Min ?? 0,
+        max: row?.Max ?? 0,
+        avg: row?.Avg ?? 0,
+        median: row?.Median ?? 0,
+        stdDev: row?.StdDev ?? 0,
+    };
+}
+
+async function readStringStats(pool: Pool, table: string, value: string, distinctCount: number): Promise<StringStats> {
+    const result = await pool.request().query<{
+        AvgLength: number;
+        MaxLength: number;
+        MinLength: number;
+        EmailCount: number;
+        PhoneCount: number;
+        UuidCount: number;
+    }>(`
+        SELECT
+            AVG(CAST(LEN(${value}) AS FLOAT)) AS AvgLength,
+            MAX(LEN(${value})) AS MaxLength,
+            MIN(LEN(${value})) AS MinLength,
+            SUM(CASE WHEN ${value} LIKE '%_@_%._%' AND ${value} NOT LIKE '%@%@%' THEN 1 ELSE 0 END) AS EmailCount,
+            SUM(CASE WHEN ${value} LIKE '[0-9][0-9][0-9]-[0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]'
+                       OR ${value} LIKE '([0-9][0-9][0-9]) [0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]' THEN 1 ELSE 0 END) AS PhoneCount,
+            SUM(CASE WHEN ${value} LIKE '[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-%'
+                     THEN 1 ELSE 0 END) AS UuidCount
+        FROM ${table}
+        WHERE ${value} IS NOT NULL
+    `);
+    const row = result.recordset[0];
+    const patternMatches: PatternMatch[] = [];
+    for (const [pattern, count] of [
+        ['EMAIL', row?.EmailCount],
+        ['PHONE', row?.PhoneCount],
+        ['UUID', row?.UuidCount],
+    ] as const) {
+        if (count && count > 0) {
+            patternMatches.push({ pattern, count, percentage: distinctCount > 0 ? (count / distinctCount) * 100 : 0 });
+        }
+    }
+    return {
+        avgLength: row?.AvgLength ?? 0,
+        maxLength: row?.MaxLength ?? 0,
+        minLength: row?.MinLength ?? 0,
+        patternMatches,
+    };
+}
+
+async function findColumnType(pool: Pool, schema: string, table: string, column: string): Promise<string | undefined> {
+    const result = await pool
+        .request()
+        .input('schema', schema)
+        .input('table', table)
+        .input('column', column)
+        .query<{ DataType: string }>(`
+            SELECT CASE WHEN ty.is_user_defined = 1 AND ty.is_assembly_type = 0
+                        THEN TYPE_NAME(ty.system_type_id) ELSE ty.name END AS DataType
+            FROM sys.columns c
+            INNER JOIN sys.types ty ON c.user_type_id = ty.user_type_id
+            INNER JOIN sys.tables t ON c.object_id = t.object_id
+            INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
+            WHERE s.name = @schema AND t.name = @table AND c.name = @column
+        `);
+    return result.recordset[0]?.DataType;
+}
+
+/**
+ * Get detailed distribution statistics for a specific column.
+ * Identifiers are verified against the catalog first, then inlined with quoteIdentifier:
+ * T-SQL cannot bind a table or column name as a parameter.
+ * @param includeHistogram Accepted for compatibility; histograms are not computed.
  */
 export async function getColumnDistribution(
     tableName: string,
     columnName: string,
     schema?: string,
     topN: number = 20,
-    includeHistogram: boolean = false
+    _includeHistogram: boolean = false
 ): Promise<ToolResult> {
     try {
         const schemaName = schema || 'dbo';
         const pool = await getPool();
 
-        // Verify table and column exist
-        const verifyResult = await pool
-            .request()
-            .input('schema', schemaName)
-            .input('table', tableName)
-            .input('column', columnName)
-            .query<{ DataType: string; IsNullable: boolean }>(`
-            SELECT
-                TYPE_NAME(c.user_type_id) AS DataType,
-                c.is_nullable AS IsNullable
-            FROM sys.columns c
-            INNER JOIN sys.tables t ON c.object_id = t.object_id
-            INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
-            WHERE s.name = @schema AND t.name = @table AND c.name = @column
-        `);
-
-        if (verifyResult.recordset.length === 0) {
+        const dataType = await findColumnType(pool, schemaName, tableName, columnName);
+        if (!dataType) {
             return {
                 success: false,
                 error: {
@@ -55,234 +145,49 @@ export async function getColumnDistribution(
             };
         }
 
-        const dataType = verifyResult.recordset[0].DataType;
+        const table = quoteTableName(schemaName, tableName);
+        const col = quoteIdentifier(columnName);
+        const value = comparableExpression(col, dataType);
 
-        // Get basic statistics
-        const statsResult = await pool
-            .request()
-            .input('schema', schemaName)
-            .input('table', tableName)
-            .input('column', columnName)
-            .input('topN', topN)
-            .query<{
-                TotalRows: number;
-                NullCount: number;
-                NullPercentage: number;
-                DistinctCount: number;
-            }>(`
+        const statsResult = await pool.request().query<{ TotalRows: number; NullCount: number; DistinctCount: number }>(`
             SELECT
-                COUNT(*) AS TotalRows,
-                SUM(CASE WHEN [@column] IS NULL THEN 1 ELSE 0 END) AS NullCount,
-                (CAST(SUM(CASE WHEN [@column] IS NULL THEN 1 ELSE 0 END) AS FLOAT) / COUNT(*) * 100) AS NullPercentage,
-                COUNT(DISTINCT [@column]) AS DistinctCount
-            FROM [@schema].[@table]
+                COUNT_BIG(*) AS TotalRows,
+                SUM(CASE WHEN ${col} IS NULL THEN 1 ELSE 0 END) AS NullCount,
+                COUNT(DISTINCT ${value}) AS DistinctCount
+            FROM ${table}
         `);
+        const totalRows = Number(statsResult.recordset[0]?.TotalRows ?? 0);
+        const nullCount = statsResult.recordset[0]?.NullCount ?? 0;
+        const distinctCount = statsResult.recordset[0]?.DistinctCount ?? 0;
 
-        const stats = statsResult.recordset[0];
-
-        // Get top values
         const topValuesResult = await pool
             .request()
-            .input('schema', schemaName)
-            .input('table', tableName)
-            .input('column', columnName)
-            .input('topN', topN)
+            .input('topN', toSqlInt(topN, 20, 1, 1000))
             .query<{ Value: string | number; Count: number }>(`
-            SELECT TOP (@topN)
-                [@column] AS Value,
-                COUNT(*) AS Count
-            FROM [@schema].[@table]
-            WHERE [@column] IS NOT NULL
-            GROUP BY [@column]
-            ORDER BY COUNT(*) DESC
-        `);
-
+                SELECT TOP (@topN) ${value} AS Value, COUNT(*) AS [Count]
+                FROM ${table}
+                WHERE ${col} IS NOT NULL
+                GROUP BY ${value}
+                ORDER BY COUNT(*) DESC
+            `);
         const topValues: ValueCount[] = topValuesResult.recordset.map((row) => ({
             value: String(row.Value),
             count: row.Count,
         }));
 
-        // Get numeric stats for numeric columns
-        let numericStats: NumericStats | null = null;
-        if (
-            dataType.includes('int') ||
-            dataType.includes('decimal') ||
-            dataType.includes('numeric') ||
-            dataType.includes('float') ||
-            dataType.includes('real') ||
-            dataType.includes('money') ||
-            dataType.includes('smallmoney') ||
-            dataType.includes('bigint')
-        ) {
-            const numResult = await pool
-                .request()
-                .input('schema', schemaName)
-                .input('table', tableName)
-                .input('column', columnName)
-                .query<{
-                    Min: number;
-                    Max: number;
-                    Avg: number;
-                    Median: number | null;
-                    StdDev: number | null;
-                }>(`
-                SELECT
-                    MIN([@column]) AS Min,
-                    MAX([@column]) AS Max,
-                    AVG([@column]) AS Avg,
-                    NULL,
-                    NULL
-                FROM [@schema].[@table]
-                WHERE [@column] IS NOT NULL
-            `);
-
-            // Calculate median using percentile
-            const medianResult = await pool
-                .request()
-                .input('schema', schemaName)
-                .input('table', tableName)
-                .input('column', columnName)
-                .query<{ Median: number }>(`
-                SELECT
-                    PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY [@column]) OVER () AS Median
-                FROM [@schema].[@table]
-                WHERE [@column] IS NOT NULL
-            `);
-
-            // Calculate standard deviation
-            const stdDevResult = await pool
-                .request()
-                .input('schema', schemaName)
-                .input('table', tableName)
-                .input('column', columnName)
-                .query<{ StdDev: number }>(`
-                SELECT
-                    STDEV([@column]) AS StdDev
-                FROM [@schema].[@table]
-                WHERE [@column] IS NOT NULL
-            `);
-
-            numericStats = {
-                min: numResult.recordset[0].Min,
-                max: numResult.recordset[0].Max,
-                avg: numResult.recordset[0].Avg,
-                median: medianResult.recordset[0]?.Median || 0,
-                stdDev: stdDevResult.recordset[0]?.StdDev || 0,
-            };
-        }
-
-        // Get string stats for string columns
-        let stringStats: StringStats | null = null;
-        if (
-            dataType.includes('char') ||
-            dataType.includes('varchar') ||
-            dataType.includes('text') ||
-            dataType.includes('nchar') ||
-            dataType.includes('nvarchar') ||
-            dataType.includes('ntext')
-        ) {
-            const strResult = await pool
-                .request()
-                .input('schema', schemaName)
-                .input('table', tableName)
-                .input('column', columnName)
-                .query<{
-                    AvgLength: number;
-                    MaxLength: number;
-                    MinLength: number;
-                }>(`
-                SELECT
-                    AVG(LEN([@column])) AS AvgLength,
-                    MAX(LEN([@column])) AS MaxLength,
-                    MIN(LEN([@column])) AS MinLength
-                FROM [@schema].[@table]
-                WHERE [@column] IS NOT NULL
-            `);
-
-            // Pattern matching
-            const patterns: PatternMatch[] = [];
-
-            // Email pattern
-            const emailPatternResult = await pool
-                .request()
-                .input('schema', schemaName)
-                .input('table', tableName)
-                .input('column', columnName)
-                .query<{ Count: number }>(`
-                SELECT COUNT(*) AS Count
-                FROM [@schema].[@table]
-                WHERE [@column] LIKE '%_@_%._%'
-                    AND [@column] NOT LIKE '%@%@%'
-                    AND LEN([@column]) > 5
-            `);
-            if (emailPatternResult.recordset[0].Count > 0) {
-                patterns.push({
-                    pattern: 'EMAIL',
-                    count: emailPatternResult.recordset[0].Count,
-                    percentage: (emailPatternResult.recordset[0].Count / stats.DistinctCount) * 100,
-                });
-            }
-
-            // Phone pattern (simple)
-            const phonePatternResult = await pool
-                .request()
-                .input('schema', schemaName)
-                .input('table', tableName)
-                .input('column', columnName)
-                .query<{ Count: number }>(`
-                SELECT COUNT(*) AS Count
-                FROM [@schema].[@table]
-                WHERE [@column] LIKE '[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]'
-                    OR [@column] LIKE '([0-9][0-9][0-9]) [0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]'
-            `);
-            if (phonePatternResult.recordset[0].Count > 0) {
-                patterns.push({
-                    pattern: 'PHONE',
-                    count: phonePatternResult.recordset[0].Count,
-                    percentage: (phonePatternResult.recordset[0].Count / stats.DistinctCount) * 100,
-                });
-            }
-
-            // UUID pattern
-            const uuidPatternResult = await pool
-                .request()
-                .input('schema', schemaName)
-                .input('table', tableName)
-                .input('column', columnName)
-                .query<{ Count: number }>(`
-                SELECT COUNT(*) AS Count
-                FROM [@schema].[@table]
-                WHERE [@column] LIKE '[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-%'
-                    OR [@column] LIKE '[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-%'
-            `);
-            if (uuidPatternResult.recordset[0].Count > 0) {
-                patterns.push({
-                    pattern: 'UUID',
-                    count: uuidPatternResult.recordset[0].Count,
-                    percentage: (uuidPatternResult.recordset[0].Count / stats.DistinctCount) * 100,
-                });
-            }
-
-            stringStats = {
-                avgLength: strResult.recordset[0].AvgLength,
-                maxLength: strResult.recordset[0].MaxLength,
-                minLength: strResult.recordset[0].MinLength,
-                patternMatches: patterns,
-            };
-        }
-
+        const type = dataType.toLowerCase();
         const data: ColumnDistribution = {
             schema: schemaName,
-            tableName: tableName,
-            columnName: columnName,
-            dataType: dataType,
-            totalRows: stats.TotalRows,
-            nullCount: stats.NullCount,
-            nullPercentage: stats.NullPercentage,
-            distinctCount: stats.DistinctCount,
-            topValues: topValues,
-            numericStats: numericStats,
-            stringStats: stringStats,
+            tableName,
+            columnName,
+            dataType,
+            totalRows,
+            nullCount,
+            nullPercentage: totalRows > 0 ? (nullCount / totalRows) * 100 : 0,
+            distinctCount,
+            topValues,
+            numericStats: NUMERIC_TYPES.has(type) ? await readNumericStats(pool, table, col) : null,
+            stringStats: STRING_TYPES.has(type) ? await readStringStats(pool, table, value, distinctCount) : null,
         };
 
         return { success: true, data };

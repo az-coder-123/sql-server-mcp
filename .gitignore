@@ -137,3 +137,16 @@ dist
 # Vite logs files
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# SQL Server backups (may contain production data)
+*.bak
+# ai-workflows (per machine)
+.ai-workflows.local
+.claude/settings.local.json
+CLAUDE.local.md
+.claude/rules/aiw-*.md
+.agents/rules/aiw-*.md
+
+# Local MCP client configs (may hold credentials); copy .vscode/mcp.example.json
+.vscode/mcp.json
+.vscode/mcp.json.*
