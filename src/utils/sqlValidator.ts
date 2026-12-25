@@ -2,13 +2,112 @@ import { Parser } from 'node-sql-parser';
 import { getConfig } from '../config/database';
 import { SqlValidationResult } from '../types';
 
-const DESTRUCTIVE_KEYWORDS = /\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER|CREATE|EXEC|EXECUTE|GRANT|REVOKE|MERGE|SHUTDOWN|KILL|RECONFIGURE|BULK|OPENROWSET|OPENDATASOURCE|XP_|SP_)\b/i;
+/**
+ * Keywords that start or enable a statement with side effects. T-SQL runs statements
+ * separated only by whitespace, so "SELECT 1 BACKUP DATABASE ..." is two statements:
+ * every such keyword is rejected anywhere outside literals, identifiers and comments.
+ * `USE` is allowed only as the `USE HINT` / `USE PLAN` query hints.
+ */
+const BLOCKED_KEYWORDS = new RegExp(
+    '\\b(' +
+        [
+            'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'TRUNCATE', 'INTO', 'UPDATETEXT', 'WRITETEXT', 'BULK',
+            'DROP', 'ALTER', 'CREATE', 'GRANT', 'REVOKE', 'DENY', 'SETUSER', 'REVERT',
+            'EXEC', 'EXECUTE', 'DECLARE', 'SET', 'GOTO', 'WAITFOR',
+            'BEGIN', 'COMMIT', 'ROLLBACK', 'SAVE', 'RECEIVE', 'SEND',
+            'BACKUP', 'RESTORE', 'DBCC', 'CHECKPOINT', 'SHUTDOWN', 'KILL', 'RECONFIGURE',
+            'ENABLE', 'DISABLE',
+            'OPENROWSET', 'OPENDATASOURCE', 'OPENQUERY', 'OPENXML',
+            'XP_\\w*', 'SP_\\w*',
+            'USE(?!\\s+(?:HINT|PLAN)\\b)',
+        ].join('|') +
+        ')\\b',
+    'i'
+);
+
+/** Leading `USE [db];` that may precede a SELECT; its database name is an identifier. */
+const USE_PREFIX = /^\s*USE\s+(?:\[(?:[^\]]|\]\])+\]|[\w.-]+)\s*;\s*/i;
 
 const parser = new Parser();
 
+interface MaskResult {
+    masked?: string;
+    error?: string;
+}
+
 /**
- * Validates that a SQL query is read-only SELECT or CTE.
- * Uses AST parsing with regex fallback for T-SQL edge cases.
+ * Replaces comments, string literals and quoted identifiers with spaces (same length),
+ * so keyword and semicolon checks see only code. Follows T-SQL lexing: '' inside strings,
+ * ]] inside brackets, "" inside quoted identifiers, nested block comments.
+ */
+export function maskSql(sql: string): MaskResult {
+    let out = '';
+    let i = 0;
+    const blank = (text: string) => text.replace(/[^\n]/g, ' ');
+
+    while (i < sql.length) {
+        const ch = sql[i];
+        const next = sql[i + 1];
+
+        if (ch === '-' && next === '-') {
+            const end = sql.indexOf('\n', i);
+            const stop = end === -1 ? sql.length : end;
+            out += blank(sql.slice(i, stop));
+            i = stop;
+            continue;
+        }
+
+        if (ch === '/' && next === '*') {
+            let depth = 1;
+            let j = i + 2;
+            while (j < sql.length && depth > 0) {
+                if (sql[j] === '/' && sql[j + 1] === '*') {
+                    depth++;
+                    j += 2;
+                } else if (sql[j] === '*' && sql[j + 1] === '/') {
+                    depth--;
+                    j += 2;
+                } else {
+                    j++;
+                }
+            }
+            if (depth > 0) return { error: 'Unterminated block comment.' };
+            out += blank(sql.slice(i, j));
+            i = j;
+            continue;
+        }
+
+        const close = ch === "'" ? "'" : ch === '[' ? ']' : ch === '"' ? '"' : undefined;
+        if (close) {
+            let j = i + 1;
+            for (;;) {
+                if (j >= sql.length) {
+                    return { error: `Unterminated ${ch === "'" ? 'string literal' : 'quoted identifier'}.` };
+                }
+                if (sql[j] === close) {
+                    if (sql[j + 1] === close) {
+                        j += 2; // escaped delimiter
+                        continue;
+                    }
+                    break;
+                }
+                j++;
+            }
+            // Keep the delimiters so "N'x'" and "[a]" still read as one token.
+            out += ch + blank(sql.slice(i + 1, j)) + close;
+            i = j + 1;
+            continue;
+        }
+
+        out += ch;
+        i++;
+    }
+    return { masked: out };
+}
+
+/**
+ * Validates that a SQL query is a single read-only SELECT or CTE, optionally preceded
+ * by `USE [db];`. Uses AST parsing with a regex fallback for T-SQL the parser rejects.
  */
 export function validateQuery(sqlQuery: string): SqlValidationResult {
     const trimmed = sqlQuery.trim();
@@ -17,97 +116,73 @@ export function validateQuery(sqlQuery: string): SqlValidationResult {
         return { valid: false, error: 'Query cannot be empty.' };
     }
 
-    // Check for safe USE + SELECT pattern first (before other validations)
-    const useSelectPattern = /^\s*USE\s+\[?[\w.-]+\]?\s*;\s*(SELECT|WITH)\b/i;
-    const isUseSelectPattern = useSelectPattern.test(trimmed);
+    const prefix = trimmed.match(USE_PREFIX)?.[0] ?? '';
+    const body = trimmed.slice(prefix.length);
 
-    // Block semicolons that could introduce multi-statement injection
-    // BUT allow safe pattern: USE [DatabaseName]; SELECT ...
-    if (trimmed.includes(';')) {
-        const withoutStrings = trimmed.replace(/'[^']*'/g, '');
-        if (withoutStrings.includes(';')) {
-            if (!isUseSelectPattern) {
-                return { valid: false, error: 'Multi-statement queries are not allowed. Remove semicolons (;) from your query.' };
-            }
-        }
+    const { masked, error } = maskSql(body);
+    if (error || masked === undefined) {
+        return { valid: false, error };
     }
 
-    // Block destructive keywords
-    const withoutStrings = trimmed.replace(/'[^']*'/g, '');
-    if (DESTRUCTIVE_KEYWORDS.test(withoutStrings)) {
-        const match = withoutStrings.match(DESTRUCTIVE_KEYWORDS);
+    if (masked.includes(';')) {
+        return { valid: false, error: 'Multi-statement queries are not allowed. Remove semicolons (;) from your query.' };
+    }
+
+    const blocked = masked.match(BLOCKED_KEYWORDS);
+    if (blocked) {
         return {
             valid: false,
-            error: `Destructive keyword "${match?.[1]?.toUpperCase()}" detected. Only SELECT queries are allowed.`,
+            error:
+                `Keyword "${blocked[1].toUpperCase()}" is not allowed: only a single SELECT query is permitted. ` +
+                'If it is a column or table name, wrap it in [brackets].',
         };
     }
 
-    // For USE + SELECT pattern, skip AST parsing and just validate the SELECT part
-    if (isUseSelectPattern) {
-        // Extract the SELECT part after the USE statement
-        const selectPart = trimmed.replace(/^\s*USE\s+\[?[\w.-]+\]?\s*;\s*/i, '');
-        // Validate that the SELECT part is safe
-        if (!/^\s*(SELECT|WITH)\b/i.test(selectPart)) {
-            return { valid: false, error: 'Query must start with SELECT or WITH (CTE).' };
-        }
-        if (DESTRUCTIVE_KEYWORDS.test(selectPart.replace(/'[^']*'/g, ''))) {
-            const match = selectPart.replace(/'[^']*'/g, '').match(DESTRUCTIVE_KEYWORDS);
-            return {
-                valid: false,
-                error: `Destructive keyword "${match?.[1]?.toUpperCase()}" detected. Only SELECT queries are allowed.`,
-            };
-        }
-    } else {
-        // Try AST parsing for robust validation
-        try {
-            const ast = parser.astify(trimmed, { database: 'TransactSQL' });
-            const statements = Array.isArray(ast) ? ast : [ast];
-
-            if (statements.length > 1) {
-                return { valid: false, error: 'Multi-statement queries are not allowed.' };
-            }
-
-            const stmt = statements[0];
-            if (stmt.type !== 'select') {
-                return { valid: false, error: `Only SELECT queries are allowed. Found: ${stmt.type?.toUpperCase()}.` };
-            }
-        } catch {
-            // AST parser may fail on some valid T-SQL syntax (e.g. advanced CTEs, CROSS APPLY).
-            // Fall back to regex check: query must start with SELECT or WITH.
-            if (!/^\s*(SELECT|WITH)\b/i.test(trimmed)) {
-                return { valid: false, error: 'Query must start with SELECT or WITH (CTE).' };
-            }
-        }
+    if (!/^\s*(SELECT|WITH)\b/i.test(masked)) {
+        return { valid: false, error: 'Query must start with SELECT or WITH (CTE).' };
     }
 
-    // Inject TOP N if not already present
-    const sanitizedQuery = injectRowLimit(trimmed);
+    try {
+        const ast = parser.astify(body, { database: 'TransactSQL' });
+        const statements = Array.isArray(ast) ? ast : [ast];
 
-    return { valid: true, sanitizedQuery };
+        if (statements.length > 1) {
+            return { valid: false, error: 'Multi-statement queries are not allowed.' };
+        }
+        if (statements[0].type !== 'select') {
+            return { valid: false, error: `Only SELECT queries are allowed. Found: ${statements[0].type?.toUpperCase()}.` };
+        }
+    } catch {
+        // The parser rejects some valid T-SQL (CROSS APPLY, advanced CTEs). The lexical checks
+        // above already guarantee one statement made only of read-only keywords.
+    }
+
+    return { valid: true, sanitizedQuery: prefix + injectRowLimit(body, masked) };
 }
 
 /**
  * Injects TOP N into a SELECT query if no TOP or OFFSET…FETCH is present.
+ * Detection runs on the masked text so literals and comments cannot hide or fake a TOP.
  */
-function injectRowLimit(query: string): string {
-    const config = getConfig();
-    const limit = config.queryRowLimit;
-    const upper = query.toUpperCase();
+function injectRowLimit(query: string, masked: string): string {
+    const limit = getConfig().queryRowLimit;
 
-    // Skip injection if query already has TOP or OFFSET...FETCH
-    if (/\bTOP\s+\d+/i.test(query)) {
-        return query;
-    }
-    if (/\bOFFSET\b.*\bFETCH\s+NEXT\b/i.test(query)) {
+    if (/\bTOP\s*\(?\s*\d+/i.test(masked) || /\bOFFSET\b[\s\S]*\bFETCH\s+(NEXT|FIRST)\b/i.test(masked)) {
         return query;
     }
 
-    // For CTE queries (WITH ... AS (...) SELECT ...), inject TOP into the final SELECT
-    const cteMatch = query.match(/^(\s*WITH\b[\s\S]+\)\s*)(SELECT)\b/i);
+    // For CTE queries (WITH ... AS (...) SELECT ...), inject TOP into the final SELECT.
+    const cteMatch = masked.match(/^(\s*WITH\b[\s\S]+\)\s*)SELECT\b/i);
     if (cteMatch) {
-        return `${cteMatch[1]}SELECT TOP ${limit} ${query.slice(cteMatch[0].length).replace(/^\s*SELECT\s*/i, '')}`;
+        const at = cteMatch[1].length;
+        return `${query.slice(0, at)}SELECT TOP ${limit} ${query.slice(at + 'SELECT'.length).replace(/^\s*/, '')}`;
     }
 
-    // Standard SELECT — inject TOP after SELECT keyword
-    return query.replace(/^\s*SELECT\b/i, `SELECT TOP ${limit}`);
+    // Standard SELECT: inject TOP after the SELECT keyword (and DISTINCT, which must come first).
+    const selectMatch = masked.match(/^\s*SELECT(\s+DISTINCT)?\b/i);
+    if (!selectMatch) {
+        return query;
+    }
+    const at = selectMatch[0].length;
+    return `${query.slice(0, at)} TOP ${limit}${query.slice(at)}`;
 }
