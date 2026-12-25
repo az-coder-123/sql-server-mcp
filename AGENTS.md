@@ -72,13 +72,14 @@ the user's explicit approval.
 
 | Topic | Decision | Reason | Core reference |
 |---|---|---|---|
-| Integration mode | B: branch + pull request to `main` (proposed, awaiting confirmation) | Public repository that accepts outside contributions; reviews have caught security defects | `core/git-integration.md` |
-| Docs-only exemption | None: docs follow mode B too (proposed, awaiting confirmation) | README is the user manual for tool safety and configuration | `core/git-integration.md` |
-| CI | None: the local gate in 1.6 is the evidence (proposed, awaiting confirmation) | No CI is configured; the gate needs no database | `core/verification.md` |
+| Integration mode | B: branch + pull request to `main` | Public repository that accepts outside contributions; reviews have caught security defects | `core/git-integration.md` |
+| Docs-only exemption | None: docs follow mode B too | README is the user manual for tool safety and configuration | `core/git-integration.md` |
+| CI | None: the local gate in 1.6 is the evidence | No CI is configured; the gate needs no database | `core/verification.md` |
 | Intake confirmation | Wait for confirmation (default) | Core default | `core/workflow.md §1` |
 | Size limits | File < 250 lines, function ≤ 50 lines (default) | Core default | `core/code-standards.md` |
-| Commit message language | English (proposed, awaiting confirmation) | Matches the existing history and outside contributors | |
-| Response language | Vietnamese (proposed, awaiting confirmation) | The maintainer writes in Vietnamese | |
+| Commit message language | English (mandatory) | Maintainer's decision; matches the history and outside contributors | `core/git-integration.md` |
+| Code comment language | English (mandatory): comments, JSDoc, log and error messages in code | Maintainer's decision; public repository with outside contributors | `core/code-standards.md` |
+| Response language | Vietnamese (chat replies only; files and commits stay English) | The maintainer writes in Vietnamese | |
 
 ### 1.4 Roles for self-review
 
