@@ -22,7 +22,7 @@ describe('sqlQuote', () => {
     describe('quoteNString', () => {
         it('wraps values as Unicode literals', () => {
             expect(quoteNString('dbo')).toBe("N'dbo'");
-            expect(quoteNString('Bảng')).toBe("N'Bảng'");
+            expect(quoteNString('Größe')).toBe("N'Größe'");
         });
 
         it('doubles single quotes so a value cannot end the literal', () => {

@@ -58,7 +58,7 @@ describe('validateQuery: legitimate read queries are accepted', () => {
         ['keywords in comments', 'SELECT 1 -- DROP TABLE x\n/* DELETE */'],
         ['USE HINT query hint', "SELECT * FROM dbo.Orders OPTION (USE HINT('DISABLE_OPTIMIZER_ROWGOAL'))"],
         ['OFFSET is not SET', 'SELECT * FROM dbo.Orders ORDER BY Id OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY'],
-        ['Unicode identifiers', 'SELECT [Tên khách hàng] FROM dbo.[Khách hàng]'],
+        ['Unicode identifiers', 'SELECT [Größe des Kunden] FROM dbo.[Café clients]'],
     ])('%s', (_label, query) => {
         const result = validateQuery(query);
         expect(result.error).toBeUndefined();
