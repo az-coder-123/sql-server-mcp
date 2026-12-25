@@ -24,11 +24,14 @@ vi.mock('../src/config/database', () => ({
     getConfig: () => ({ queryRowLimit: 100, queryTimeoutMs: 30000, payloadMaxBytes: 1048576 }),
 }));
 
-import { backupDatabase, createDatabase, restoreDatabase } from '../src/tools/backupRestoreTools';
+import { backupDatabase } from '../src/tools/backupTools';
+import { createDatabase } from '../src/tools/createDatabaseTools';
+import { searchAcrossDatabases } from '../src/tools/crossDatabaseSearchTools';
 import { disconnectDatabaseUsers } from '../src/tools/databaseConnectionTools';
-import { listTablesAll, searchAcrossDatabases } from '../src/tools/databaseManagementTools';
-import { analyzeNormalizationLevel } from '../src/tools/performanceAnalysisTools';
-import { auditUserPermissions } from '../src/tools/utilityTools';
+import { listTablesAll } from '../src/tools/databaseManagementTools';
+import { analyzeNormalizationLevel } from '../src/tools/designAnalysisTools';
+import { auditUserPermissions } from '../src/tools/permissionAuditTools';
+import { restoreDatabase } from '../src/tools/restoreTools';
 
 const PAYLOAD = "x'; DROP DATABASE prod; --";
 

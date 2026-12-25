@@ -1,4 +1,4 @@
-import { getConfig, getPool } from '../config/database';
+import { getPool } from '../config/database';
 import { ExportResult, ToolResult } from '../types';
 import { mapSqlError } from '../utils/errorMapper';
 import { serializeRow } from '../utils/serialize';
@@ -38,7 +38,6 @@ export async function exportTableData(
         const schemaName = schema || 'dbo';
         const maxRows = toSqlInt(limit, 1000, 1, 100_000);
         const pool = await getPool();
-        const config = getConfig();
 
         // Build the query
         const escapedTableName = quoteIdentifier(tableName);
