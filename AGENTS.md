@@ -79,6 +79,7 @@ the user's explicit approval.
 | Size limits | File < 250 lines, function ≤ 50 lines (default) | Core default | `core/code-standards.md` |
 | Commit message language | English (mandatory) | Maintainer's decision; matches the history and outside contributors | `core/git-integration.md` |
 | Code comment language | English (mandatory): comments, JSDoc, log and error messages in code | Maintainer's decision; public repository with outside contributors | `core/code-standards.md` |
+| Project language | English only in every tracked file: code, comments, docs, test data, commits, PR text | Maintainer's decision; public repository | |
 | Response language | Vietnamese (chat replies only; files and commits stay English) | The maintainer writes in Vietnamese | |
 
 ### 1.4 Roles for self-review
@@ -96,7 +97,7 @@ Default list (`core/workflow.md §2`) plus:
 | Read-only query validator | `src/utils/sqlValidator.ts` | Any change adds a bypass test to `tests/sqlValidator.test.ts` that fails on the old code |
 | Inlined SQL values | `src/utils/sqlQuote.ts`, `src/tools/*.ts` | Values reach SQL only via `request.input()` or these helpers; hostile-input test in `tests/sqlInjection.test.ts` |
 | Tool annotations | `src/toolAnnotations.ts` | A tool that writes is listed here in the same commit that adds it |
-| HTTP exposure | `src/index.ts`, `src/utils/httpAuth.ts` | Loopback default, auth required off loopback, Host validation: changes run the HTTP smoke (stack §3) |
+| HTTP exposure | `src/http.ts`, `src/index.ts`, `src/utils/httpAuth.ts`, `rest-wrapper.js` | Loopback default, auth required off loopback, Host validation: changes run the HTTP smoke (stack §3) |
 | Credentials | `.vscode/`, `.env*`, docs | No real passwords or hosts; examples use placeholders |
 
 ### 1.6 Quality gates
@@ -149,30 +150,34 @@ limit is an Override row in 1.3). Each rule names its check.
 
 | Path | Purpose |
 |---|---|
-| `docs/` | User guides: stdio/HTTP setup, client integration, restore, REST wrapper |
+| `docs/` | User guides; index `docs/README.md` |
 | `src/` | Server source (TypeScript, CommonJS) |
 | `tests/` | Vitest unit and protocol tests |
 | `scripts/` | Gate helpers (`smoke-stdio.mjs`) |
-| `rest-wrapper.js`, `example-integration.js` | Optional REST wrapper and usage example (see `docs/REST-WRAPPER-README.md`) |
+| `vitest.config.ts` | Coverage scope and thresholds for `npm run test:coverage` |
+| `rest-wrapper.js`, `example-integration.js` | Optional REST wrapper and its sample client (`docs/rest-wrapper.md`); run from the root `node_modules` |
 
-Existing docs entry point: `README.md`.
+Docs entry points: `README.md` (users), `docs/README.md` (index).
 
 ### Architecture
 
-- `src/index.ts`: entry; loads env, picks transport (`MCP_TRANSPORT`), HTTP sessions, shutdown.
+- `src/index.ts`: entry; loads env, picks transport (`MCP_TRANSPORT`), startup database check, shutdown.
+- `src/http.ts`: `resolveHttpConfig()` (env → settings, refuses unauthenticated public binds) and `createHttpApp()` (Host validation, API key, one transport + server per session, idle sweep).
 - `src/server.ts`: `createMcpServer()`; registers every tool with zod input schemas and annotations.
 - `src/toolAnnotations.ts`: which tools write or are destructive; others default to read-only.
 - `src/tools/<area>Tools.ts`: handlers; one async function per tool returning `ToolResult`.
 - `src/config/database.ts`: single `mssql` pool (`readOnlyIntent`), startup check, connection error hints.
-- `src/utils/`: `sqlValidator` (read-only query guard), `sqlQuote` (quoting), `errorMapper`, `httpAuth`.
+- `src/utils/`: `sqlValidator` (read-only query guard), `sqlQuote` (quoting), `errorMapper`, `httpAuth`, `serialize`, `diffMaps`.
+- mssql returns `bit` columns as booleans: never compare them with `0`/`1` (`tests/sqlLint.test.ts`). Identifiers cannot be bound: verify against the catalog, then `quoteIdentifier`; never write `[@param]`.
 - `src/cache/schemaCache.ts`: metadata cache (TTL `SCHEMA_CACHE_TTL_SECONDS`).
 - New tool: handler in `src/tools/`, registration in `src/server.ts`, annotation row if it writes, README row.
 
 ### Documentation map
 
 - Entry point: `README.md` (features, tools, configuration, security).
-- Guides: `docs/*-GUIDE.md`; restore procedure `docs/DATABASE-RESTORE-GUIDE.md`.
-- Original plan (historical, Phase 1 done): `IMPLEMENTATION-PLAN.md`; its §2 guardrails live on in 1.5 and 1.7.
+- Index: `docs/README.md` (task → read first → read when needed).
+- Guides, one topic each: `client-setup.md`, `http-transport.md`, `database-restore.md`, `rest-wrapper.md`.
+- Owners: tool list, variables and security model live only in `README.md`; guides link to them.
 - Lessons: `docs/lessons-learned/` (created with the first lesson).
 
 ### Deferred register
