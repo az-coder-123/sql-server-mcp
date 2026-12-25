@@ -48,7 +48,7 @@ DB_HOST=localhost
 DB_PORT=1433
 DB_NAME=NetCoreCleanArchitectureDb
 DB_USER=sa
-DB_PASSWORD=@Aa123456
+DB_PASSWORD=<your_password>
 DB_ENCRYPT=false
 DB_TRUST_SERVER_CERT=true
 ```

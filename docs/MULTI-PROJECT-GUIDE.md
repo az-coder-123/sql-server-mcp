@@ -60,7 +60,7 @@ Create or edit `.vscode/mcp.json` in your new project:
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }
@@ -183,7 +183,7 @@ Create `.vscode/mcp.json` in any project:
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }
@@ -268,7 +268,7 @@ which sql-server-mcp
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }
@@ -290,7 +290,7 @@ which sql-server-mcp
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }
@@ -330,7 +330,7 @@ Create `.code-workspace` file:
           "DB_PORT": "1433",
           "DB_NAME": "NetCoreCleanArchitectureDb",
           "DB_USER": "sa",
-          "DB_PASSWORD": "@Aa123456",
+          "DB_PASSWORD": "<your_password>",
           "DB_ENCRYPT": "false",
           "DB_TRUST_SERVER_CERT": "true"
         }
@@ -430,7 +430,7 @@ cat > .vscode/mcp.json << 'EOF'
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }
@@ -542,7 +542,7 @@ Create `.vscode/mcp.json`:
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }

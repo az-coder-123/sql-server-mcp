@@ -110,7 +110,7 @@ Project B:
         "DB_PORT": "1433",
         "DB_NAME": "DatabaseA",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456"
+        "DB_PASSWORD": "<your_password>"
       }
     }
   }
@@ -130,7 +130,7 @@ Project B:
         "DB_PORT": "1433",
         "DB_NAME": "DatabaseB",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456"
+        "DB_PASSWORD": "<your_password>"
       }
     }
   }

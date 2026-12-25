@@ -67,7 +67,7 @@ SQL Server Database
 
 ### Step 1: Configure MCP Server (Stdio Mode)
 
-File `.vscode/mcp.json` is already configured:
+Copy `.vscode/mcp.example.json` to `.vscode/mcp.json` (git-ignored, because it holds credentials) and fill in your connection. VS Code prompts for the password through `inputs`. A filled-in file looks like this:
 
 ```json
 {
@@ -81,7 +81,7 @@ File `.vscode/mcp.json` is already configured:
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true",
         "DB_CONTAINER_NAME": "sqlserver"
@@ -239,7 +239,7 @@ curl http://localhost:3000/mcp
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }
@@ -303,7 +303,7 @@ In GitHub Copilot Chat:
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456"
+        "DB_PASSWORD": "<your_password>"
       }
     }
   }

@@ -116,7 +116,7 @@ docker start sqlserver
 # or
 docker run -d --name sqlserver \
   -e 'ACCEPT_EULA=Y' \
-  -e 'SA_PASSWORD=@Aa123456' \
+  -e 'SA_PASSWORD=<your_password>' \
   -p 1433:1433 \
   mcr.microsoft.com/mssql/server:2022-latest
 ```
@@ -128,7 +128,7 @@ DB_HOST=localhost
 DB_PORT=1433
 DB_NAME=NetCoreCleanArchitectureDb
 DB_USER=sa
-DB_PASSWORD=@Aa123456
+DB_PASSWORD=<your_password>
 DB_ENCRYPT=false
 DB_TRUST_SERVER_CERT=true
 ```

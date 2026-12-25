@@ -86,7 +86,7 @@ File `.vscode/mcp.json` is already configured:
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true",
         "DB_CONTAINER_NAME": "sqlserver"
@@ -156,7 +156,7 @@ File `.vscode/mcp.json` is already configured:
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true",
         "DB_CONTAINER_NAME": "sqlserver"
@@ -226,7 +226,7 @@ You can modify `.vscode/mcp.json` to use different databases:
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }
@@ -290,7 +290,7 @@ Same as Cline, in `.vscode/mcp.json`
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }
@@ -326,7 +326,7 @@ Same as Cline, in `.vscode/mcp.json`
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }
@@ -379,7 +379,7 @@ cat .vscode/mcp.json
 ls -la dist/index.js
 
 # Test SQL Server connection
-docker exec sqlserver sqlcmd -S localhost -U sa -P '@Aa123456' -Q "SELECT @@VERSION"
+docker exec sqlserver sqlcmd -S localhost -U sa -P '<your_password>' -Q "SELECT @@VERSION"
 ```
 
 ---
@@ -471,12 +471,12 @@ Check:
 
 3. **Test connection manually**
 ```bash
-docker exec -it sqlserver sqlcmd -S localhost -U sa -P '@Aa123456' -Q "SELECT @@VERSION"
+docker exec -it sqlserver sqlcmd -S localhost -U sa -P '<your_password>' -Q "SELECT @@VERSION"
 ```
 
 4. **Check database exists**
 ```bash
-docker exec sqlserver sqlcmd -S localhost -U sa -P '@Aa123456' -Q "SELECT name FROM sys.databases WHERE name = 'NetCoreCleanArchitectureDb'"
+docker exec sqlserver sqlcmd -S localhost -U sa -P '<your_password>' -Q "SELECT name FROM sys.databases WHERE name = 'NetCoreCleanArchitectureDb'"
 ```
 
 ---

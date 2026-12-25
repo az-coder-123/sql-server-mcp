@@ -54,7 +54,7 @@ Create or edit `.vscode/mcp.json` in your project:
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true",
         "DB_CONTAINER_NAME": "sqlserver"
@@ -97,7 +97,7 @@ Create or edit `.vscode/mcp.json` in your project:
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true",
         "DB_CONTAINER_NAME": "sqlserver"
@@ -187,13 +187,13 @@ Create or edit `.vscode/mcp.json` in your project:
 export MCP_SERVER_PATH="/Users/trannamlong/PROJECT/sql-server-mcp"
 export DB_NAME="NetCoreCleanArchitectureDb"
 export DB_USER="sa"
-export DB_PASSWORD="@Aa123456"
+export DB_PASSWORD="<your_password>"
 
 # Windows PowerShell
 $env:MCP_SERVER_PATH="C:\Users\trannamlong\PROJECT\sql-server-mcp"
 $env:DB_NAME="NetCoreCleanArchitectureDb"
 $env:DB_USER="sa"
-$env:DB_PASSWORD="@Aa123456"
+$env:DB_PASSWORD="<your_password>"
 ```
 
 ---
@@ -251,7 +251,7 @@ pwd
         "DB_PORT": "1433",
         "DB_NAME": "DatabaseA",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }
@@ -273,7 +273,7 @@ pwd
         "DB_PORT": "1433",
         "DB_NAME": "DatabaseB",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456",
+        "DB_PASSWORD": "<your_password>",
         "DB_ENCRYPT": "false",
         "DB_TRUST_SERVER_CERT": "true"
       }
@@ -538,7 +538,7 @@ docker ps | grep sqlserver
 
 2. **Test connection manually:**
 ```bash
-docker exec -it sqlserver sqlcmd -S localhost -U sa -P '@Aa123456' -Q "SELECT @@VERSION"
+docker exec -it sqlserver sqlcmd -S localhost -U sa -P '<your_password>' -Q "SELECT @@VERSION"
 ```
 
 3. **Verify credentials in .vscode/mcp.json:**
@@ -550,7 +550,7 @@ Check:
 
 4. **Check database exists:**
 ```bash
-docker exec sqlserver sqlcmd -S localhost -U sa -P '@Aa123456' -Q "SELECT name FROM sys.databases WHERE name = 'NetCoreCleanArchitectureDb'"
+docker exec sqlserver sqlcmd -S localhost -U sa -P '<your_password>' -Q "SELECT name FROM sys.databases WHERE name = 'NetCoreCleanArchitectureDb'"
 ```
 
 ---
@@ -656,7 +656,7 @@ Cline: [Shows structure + explains each column]
 ```json
 {
   "env": {
-    "DB_PASSWORD": "@Aa123456"
+    "DB_PASSWORD": "<your_password>"
   }
 }
 ```
@@ -759,7 +759,7 @@ npm run build
         "DB_PORT": "1433",
         "DB_NAME": "NetCoreCleanArchitectureDb",
         "DB_USER": "sa",
-        "DB_PASSWORD": "@Aa123456"
+        "DB_PASSWORD": "<your_password>"
       }
     }
   }
