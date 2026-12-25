@@ -58,7 +58,7 @@ Copilot…) and contributors. `CLAUDE.md` and `.clinerules` only point here.
    machine may use newer rules); do not pull yourself. Fetch fails (offline) → skip
    silently. Name the commit you used in the report (`<AIW>/core/workflow.md §4`).
 
-Shared rules reviewed up to: pending
+Shared rules reviewed up to: C-062
 
 ### 1.2 Stack rules
 
